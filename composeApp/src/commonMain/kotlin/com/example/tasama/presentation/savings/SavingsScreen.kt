@@ -1342,7 +1342,7 @@ fun AddSpaceDialog(
 
     // Reactively disable Couple type if partner is removed
     LaunchedEffect(hasPartner) {
-        if (!hasPartner && type == SavingsSpaceType.COUPLE) {
+        if (initialSpace == null && !hasPartner && type == SavingsSpaceType.COUPLE) {
             type = SavingsSpaceType.PERSONAL
         }
     }

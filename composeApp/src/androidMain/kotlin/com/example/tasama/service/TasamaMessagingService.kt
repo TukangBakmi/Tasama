@@ -50,7 +50,6 @@ class TasamaMessagingService : FirebaseMessagingService(), KoinComponent {
 
     private val authRepository: AuthRepository by inject()
     private val chatRepository: ChatRepository by inject()
-    private val placeRepository: com.example.tasama.domain.repository.PlaceRepository by inject()
 
     private val scope =
         CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -65,30 +64,6 @@ class TasamaMessagingService : FirebaseMessagingService(), KoinComponent {
                 name = "Chat Messages",
                 groupKey = "com.example.tasama.MESSAGING_GROUP",
                 importance = NotificationManager.IMPORTANCE_HIGH
-            )
-            val PARTNER = NotificationCategory(
-                id = "partner_updates",
-                name = "Partner Updates",
-                groupKey = "com.example.tasama.PARTNER_GROUP",
-                importance = NotificationManager.IMPORTANCE_DEFAULT
-            )
-            val LOCATION = NotificationCategory(
-                id = "location_alerts",
-                name = "Location Alerts",
-                groupKey = "com.example.tasama.LOCATION_GROUP",
-                importance = NotificationManager.IMPORTANCE_LOW
-            )
-            val PLACES = NotificationCategory(
-                id = "place_alerts",
-                name = "Place Alerts",
-                groupKey = "com.example.tasama.PLACES_GROUP",
-                importance = NotificationManager.IMPORTANCE_HIGH
-            )
-            val RELATIONSHIP = NotificationCategory(
-                id = "relationship_events",
-                name = "Relationship Events",
-                groupKey = "com.example.tasama.RELATIONSHIP_GROUP",
-                importance = NotificationManager.IMPORTANCE_DEFAULT
             )
             val SAVINGS = NotificationCategory(
                 id = "savings_updates",
@@ -130,23 +105,22 @@ class TasamaMessagingService : FirebaseMessagingService(), KoinComponent {
         val data = message.data
         val type = data["type"]
 
-        // Route to specialized Messaging handler or generic feature handler
+        if (type?.let {
+                it.startsWith("PARTNER_") ||
+                    it.startsWith("LOCATION_") ||
+                    it.startsWith("PLACE_") ||
+                    it.startsWith("RELATIONSHIP_") ||
+                    it == "GEOFENCE"
+            } == true
+        ) return
+
         when {
             type == null || type.startsWith("CHAT_") || data.containsKey("channelId") -> {
                 handleMessagingMessage(message)
             }
             else -> {
-                val category = when {
-                    type.startsWith("PARTNER_") -> Categories.PARTNER
-                    type.startsWith("LOCATION_") -> Categories.LOCATION
-                    type.startsWith("PLACE_") || type == "GEOFENCE" -> Categories.PLACES
-                    type.startsWith("RELATIONSHIP_") -> Categories.RELATIONSHIP
-                    type.startsWith("SAVINGS_") -> Categories.SAVINGS
-                    else -> Categories.GENERAL
-                }
-                scope.launch {
-                    handleFeatureNotification(message, category)
-                }
+                val category = if (type.startsWith("SAVINGS_")) Categories.SAVINGS else Categories.GENERAL
+                scope.launch { handleFeatureNotification(message, category) }
             }
         }
     }
@@ -193,26 +167,8 @@ class TasamaMessagingService : FirebaseMessagingService(), KoinComponent {
         val data = message.data
         val type = (data["type"] ?: "UPDATE").uppercase().trim()
 
-        if (type == "PARTNER_ACCEPT") {
-            authRepository.getCurrentUserId()?.let { uid ->
-                scope.launch {
-                    placeRepository.deleteAllPlaces(uid)
-                }
-            }
-        }
-
         // Title mapping based on type and category
         val mappedTitle = when (category) {
-            Categories.PARTNER -> when {
-                type.contains("REQUEST") -> "New Partner Request"
-                type.contains("ACCEPT") -> "Partner Request Accepted"
-                type.contains("DECLINE") -> "Partner Request Declined"
-                type.contains("UNLINK") -> "Partner Unlinked"
-                else -> "Partner Update"
-            }
-            Categories.LOCATION -> "Location Alert"
-            Categories.PLACES -> "Place Alert"
-            Categories.RELATIONSHIP -> "Relationship Milestone"
             Categories.SAVINGS -> when {
                 type.contains("INVITE") -> "New Savings Invitation"
                 type.contains("JOIN") -> "Member Joined Space"
@@ -233,8 +189,6 @@ class TasamaMessagingService : FirebaseMessagingService(), KoinComponent {
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
             
             val destination = when (category) {
-                Categories.PARTNER, Categories.LOCATION, Categories.RELATIONSHIP -> "partner"
-                Categories.PLACES -> "partner" // Redirect Place Alerts to Partner Map tab
                 Categories.SAVINGS -> "savings"
                 Categories.MESSAGING -> "chat"
                 else -> "dashboard"

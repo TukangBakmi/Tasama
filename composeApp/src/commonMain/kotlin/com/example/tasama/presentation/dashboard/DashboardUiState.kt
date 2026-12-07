@@ -25,11 +25,11 @@ data class DashboardUiState(
     val totalSavingsBalance: Long = 0,
     val recentSavingsSpaces: List<SavingsSpace> = emptyList(),
     val pendingInvitations: List<SavingsInvitation> = emptyList(),
-    val hasPendingPartnerRequest: Boolean = false,
     val hasUnreadNotifications: Boolean = false,
     val unreadNotificationsCount: Int = 0,
     val isLoading: Boolean = false,
     val showAddTransactionDialog: Boolean = false,
+    val isSavingTransaction: Boolean = false,
     val error: String? = null,
     val currency: String = "IDR"
 )

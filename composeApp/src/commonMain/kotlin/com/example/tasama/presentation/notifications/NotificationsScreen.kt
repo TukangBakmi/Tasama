@@ -57,16 +57,11 @@ fun NotificationsScreen(
     initialTab: Int = 0
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val isPartnerCategory = initialTab == 1
-    val currentCategory = if (isPartnerCategory) ActivityCategory.PARTNER else ActivityCategory.SAVINGS
+    val currentCategory = ActivityCategory.SAVINGS
 
     PlatformBackHandler {
         viewModel.markAllAsReadForCategory(currentCategory)
         onBack()
-    }
-
-    LaunchedEffect(currentCategory) {
-        viewModel.onTabSelected(initialTab)
     }
 
     DisposableEffect(currentCategory) {
@@ -75,9 +70,9 @@ fun NotificationsScreen(
         }
     }
 
-    val activities = if (isPartnerCategory) uiState.partnerActivities else uiState.savingsActivities
-    val screenTitle = if (isPartnerCategory) "Partner Notifications" else "Savings Notifications"
-    val categoryName = if (isPartnerCategory) "Partner" else "Savings"
+    val activities = uiState.savingsActivities
+    val screenTitle = "Savings Notifications"
+    val categoryName = "Savings"
 
     Scaffold(
         topBar = {

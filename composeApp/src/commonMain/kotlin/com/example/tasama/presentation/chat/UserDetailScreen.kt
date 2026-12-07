@@ -120,15 +120,6 @@ fun UserDetailScreen(
                     )
                 }
 
-                if (otherUser.partnerId != null) {
-                    item {
-                        InfoItem(
-                            icon = Icons.Default.Favorite,
-                            label = "Relationship",
-                            value = "Linked with a partner"
-                        )
-                    }
-                }
             }
         }
     }

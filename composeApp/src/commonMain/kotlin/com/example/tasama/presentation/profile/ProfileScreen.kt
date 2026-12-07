@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
-import com.example.tasama.presentation.partner.components.LinkPartnerDialog
 import com.example.tasama.domain.model.AppTheme
 import com.example.tasama.domain.model.User
 import com.example.tasama.presentation.components.UserAvatar
@@ -105,8 +104,6 @@ fun ProfileScreen(
         ) { padding ->
             var showThemeDialog by remember { mutableStateOf(false) }
             var showCurrencyDialog by remember { mutableStateOf(false) }
-            var showLinkPartnerDialog by remember { mutableStateOf(false) }
-            var showUnlinkConfirmDialog by remember { mutableStateOf(false) }
             var showEditNameDialog by remember { mutableStateOf(false) }
             var showAvatarSelectionDialog by remember { mutableStateOf(false) }
             var showLogoutConfirmDialog by remember { mutableStateOf(false) }
@@ -124,13 +121,6 @@ fun ProfileScreen(
                 onEditAvatar = { showAvatarSelectionDialog = true },
                 onThemeClick = { showThemeDialog = true },
                 onCurrencyClick = { showCurrencyDialog = true },
-                onPartnerClick = {
-                    if (uiState.partnerId == null) {
-                        showLinkPartnerDialog = true
-                    } else {
-                        showUnlinkConfirmDialog = true
-                    }
-                },
                 modifier = Modifier.padding(padding)
             )
 
@@ -161,51 +151,6 @@ fun ProfileScreen(
                     },
                     pickerLauncher = pickerLauncher,
                     showDeleteOption = uiState.profilePictureUrl != null
-                )
-            }
-
-            if (showLinkPartnerDialog) {
-                LaunchedEffect(uiState.isLinkSuccess) {
-                    if (uiState.isLinkSuccess) {
-                        showLinkPartnerDialog = false
-                        viewModel.clearLinkSuccess()
-                    }
-                }
-                LinkPartnerDialog(
-                    searchedUser = uiState.searchedUser,
-                    isSearchingUser = uiState.isSearchingUser,
-                    filteredContacts = uiState.filteredContacts,
-                    suggestedContacts = uiState.suggestedContacts,
-                    error = uiState.errorText,
-                    onDismiss = { showLinkPartnerDialog = false },
-                    onSearch = viewModel::searchUser,
-                    onConfirm = { shortId ->
-                        viewModel.linkPartner(shortId, feedbackHandler)
-                    }
-                )
-            }
-
-            if (showUnlinkConfirmDialog) {
-                AlertDialog(
-                    onDismissRequest = { showUnlinkConfirmDialog = false },
-                    title = { Text("Unlink Partner") },
-                    text = { Text("Are you sure you want to unlink from your partner? This will remove the connection for both of you.") },
-                    confirmButton = {
-                        TextButton(
-                            onClick = {
-                                viewModel.unlinkPartner(feedbackHandler)
-                                showUnlinkConfirmDialog = false
-                            },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                        ) {
-                            Text("Unlink")
-                        }
-                    },
-                    dismissButton = {
-                        TextButton(onClick = { showUnlinkConfirmDialog = false }) {
-                            Text("Cancel")
-                        }
-                    }
                 )
             }
 
@@ -619,7 +564,6 @@ fun ProfileContent(
     onEditAvatar: () -> Unit,
     onThemeClick: () -> Unit,
     onCurrencyClick: () -> Unit,
-    onPartnerClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -645,18 +589,6 @@ fun ProfileContent(
                 GuestWarningCard(onLogin = onLogout)
             }
         } else {
-            item {
-                SectionTitle("Relationship")
-            }
-            item {
-                ProfileMenuItem(
-                    icon = Icons.Default.Favorite,
-                    title = "Partner",
-                    subtitle = uiState.partnerName ?: "Not linked (Tap to link)",
-                    onClick = onPartnerClick
-                )
-            }
-
             item {
                 SectionTitle("Data Export")
             }
@@ -952,8 +884,7 @@ fun ProfilePreview() {
             onEditName = {},
             onEditAvatar = {},
             onThemeClick = {},
-            onCurrencyClick = {},
-            onPartnerClick = {}
+            onCurrencyClick = {}
         )
     }
 }

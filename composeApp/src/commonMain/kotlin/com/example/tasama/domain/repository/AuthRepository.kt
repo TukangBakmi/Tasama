@@ -27,24 +27,14 @@ interface AuthRepository {
     suspend fun uploadProfilePicture(uid: String, bytes: ByteArray): String
     suspend fun updateProfilePicture(uid: String, url: String?)
     suspend fun updateDisplayName(uid: String, name: String)
-    suspend fun updateLocation(uid: String, lat: Double, lon: Double, speed: Float? = null, accuracy: Float? = null)
-
-    suspend fun updateBatteryLevel(uid: String, level: Float, isCharging: Boolean)
-    suspend fun updateConnectionType(uid: String, type: String)
     suspend fun addContact(uid: String, contactUid: String): Result<Unit>
     suspend fun removeContact(uid: String, contactUid: String): Result<Unit>
-    suspend fun sendPartnerRequest(uid: String, partnerShortId: String): Result<Unit>
-    suspend fun acceptPartnerRequest(uid: String, anniversaryDate: Long): Result<Unit>
-    suspend fun declinePartnerRequest(uid: String): Result<Unit>
-    suspend fun cancelPartnerRequest(uid: String): Result<Unit>
-    suspend fun unlinkPartner(uid: String): Result<Unit>
-    suspend fun updateAnniversaryDate(uid: String, date: Long): Result<Unit>
     suspend fun cleanupRepositories()
     suspend fun sendNotification(
         targetUid: String,
         title: String,
         body: String,
-        type: String = "GEOFENCE",
+        type: String,
         senderName: String? = null,
         senderPhoto: String? = null,
         senderAvatar: String? = null

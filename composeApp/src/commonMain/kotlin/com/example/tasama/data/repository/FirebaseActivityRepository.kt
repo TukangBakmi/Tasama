@@ -76,14 +76,11 @@ class FirebaseActivityRepository(
         val id = if (activity.id.isEmpty()) "act_${Clock.System.now().toEpochMilliseconds()}" else activity.id
         
         val currentUid = authRepository.getCurrentUserId()
-        val user = currentUid?.let { authRepository.getUser(it) }
-        val partnerId = user?.partnerId
         
         val targetUids = if (activity.metadata.containsKey("targetUids")) {
             activity.metadata["targetUids"]?.split(",") ?: emptyList()
         } else {
-            // Default targets: current user, partner, and affected user
-            listOfNotNull(currentUid, partnerId, activity.affectedUserId, activity.userId)
+            listOfNotNull(currentUid, activity.affectedUserId, activity.userId)
                 .filter { it.isNotBlank() }
                 .distinct()
         }

@@ -8,6 +8,7 @@ import dev.gitlive.firebase.firestore.firestore
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
 import kotlin.time.Clock
+import kotlin.random.Random
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class FirebaseTransactionRepository(
@@ -54,10 +55,16 @@ class FirebaseTransactionRepository(
     override suspend fun addTransaction(transaction: Transaction) {
         val userId = authRepository.getCurrentUserId() ?: return
         val now = Clock.System.now().toEpochMilliseconds()
-        val id = transaction.id.ifEmpty { "tx_$now" }
+        val id = transaction.id.ifEmpty { "tx_${now}_${Random.nextLong().toULong()}" }
         val doc = collection.document(id)
         val finalTransaction = transaction.copy(id = id, userId = userId, createdAt = if (transaction.createdAt == 0L) now else transaction.createdAt)
         doc.set(finalTransaction)
+    }
+
+    override suspend fun updateTransaction(transaction: Transaction) {
+        val userId = authRepository.getCurrentUserId() ?: return
+        if (transaction.id.isBlank()) return
+        collection.document(transaction.id).set(transaction.copy(userId = userId))
     }
 
     override suspend fun deleteTransaction(transactionId: String) {

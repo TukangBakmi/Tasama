@@ -1,21 +1,20 @@
 package com.example.tasama
 
-import android.Manifest
 import android.app.UiModeManager
+import android.Manifest
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.os.BatteryManager
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.content.ContextCompat
 import com.example.tasama.domain.model.AppSettings
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -24,7 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -50,9 +48,11 @@ class MainActivity : AppCompatActivity() {
     
     private val authRepository: AuthRepository by inject()
     private val settingsRepository: SettingsRepository by inject()
-    private val partnerViewModel: com.example.tasama.presentation.partner.PartnerViewModel by viewModel()
     private val mainViewModel: MainViewModel by viewModel()
     private val loginViewModel: com.example.tasama.presentation.login.LoginViewModel by viewModel()
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
 
     private var initialChannelId by mutableStateOf<String?>(null)
     private var navigateToTab by mutableStateOf<String?>(null)
@@ -62,16 +62,6 @@ class MainActivity : AppCompatActivity() {
             Lifecycle.Event.ON_START -> mainViewModel.setForeground(true)
             Lifecycle.Event.ON_STOP -> mainViewModel.setForeground(false)
             else -> {}
-        }
-    }
-
-    private val requestPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        if (permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
-            permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        ) {
-            // Permission granted, our LaunchedEffect will handle starting the service if a partner exists
         }
     }
 
@@ -106,14 +96,11 @@ class MainActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         ProcessLifecycleOwner.get().lifecycle.addObserver(lifecycleObserver)
+        requestNotificationPermission()
 
         FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
             android.util.Log.d("TasamaFCM", "Current token: $token")
         }
-
-        askPermissions()
-        startBatteryMonitoring()
-        com.example.tasama.util.initGeocoding(this)
 
         handleIntent(intent)
 
@@ -128,33 +115,17 @@ class MainActivity : AppCompatActivity() {
                 setNightMode(settings.theme)
             }
 
+
+
             LaunchedEffect(Unit) {
-                authRepository.userId.collectLatest { uid: String? ->
+                authRepository.userId.collectLatest { uid ->
                     if (uid != null) {
                         try {
                             val token = FirebaseMessaging.getInstance().token.await()
-                            android.util.Log.d("FCM", "Token retrieved: $token")
                             authRepository.updateFcmToken(uid, token)
-                        } catch (e: Exception) {
-                            android.util.Log.e("FCM", "Failed to get/update token", e)
+                        } catch (error: Exception) {
+                            android.util.Log.e("FCM", "Failed to retrieve/update FCM token", error)
                         }
-
-                        // Monitor settings to start/stop LocationService
-                        settingsRepository.settings.collectLatest { settings ->
-                            if (settings.partnerMapEnabled) {
-                                if (ContextCompat.checkSelfPermission(
-                                        this@MainActivity,
-                                        Manifest.permission.ACCESS_FINE_LOCATION
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                ) {
-                                    startLocationUpdates()
-                                }
-                            } else {
-                                stopLocationService()
-                            }
-                        }
-                    } else {
-                        stopLocationService()
                     }
                 }
             }
@@ -215,6 +186,16 @@ class MainActivity : AppCompatActivity() {
         handleIntent(intent)
     }
 
+    private fun requestNotificationPermission() {
+        if (
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     private fun handleIntent(intent: Intent) {
         intent.getStringExtra("channelId")?.let {
             initialChannelId = it
@@ -230,107 +211,9 @@ class MainActivity : AppCompatActivity() {
             navigateToTab = when {
                 type.startsWith("SAVINGS_") -> "savings"
                 type.startsWith("CHAT_") || intent.hasExtra("channelId") -> "chat"
-                type.startsWith("PARTNER_") || type.startsWith("LOCATION_") || type == "GEOFENCE" -> "partner"
                 else -> null
             }
         }
-    }
-
-    private fun askPermissions() {
-        val permissions = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                permissions.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            permissions.add(Manifest.permission.ACCESS_FINE_LOCATION)
-            permissions.add(Manifest.permission.ACCESS_COARSE_LOCATION)
-        } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) !=
-                    PackageManager.PERMISSION_GRANTED
-                ) {
-                    permissions.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
-                }
-            }
-        }
-
-        if (permissions.isNotEmpty()) {
-            requestPermissionLauncher.launch(permissions.toTypedArray())
-        }
-
-        checkXiaomiOptimization()
-    }
-
-    private fun checkXiaomiOptimization() {
-        val manufacturer = Build.MANUFACTURER.lowercase()
-        if (manufacturer == "xiaomi" || manufacturer == "redmi" || manufacturer == "poco") {
-            lifecycleScope.launch {
-                val settings = settingsRepository.settings.first()
-                if (settings.partnerMapEnabled) {
-                    // We could show a specific dialog here, or just trigger the intent if needed.
-                    // For now, let's provide a way to open settings.
-                }
-            }
-        }
-    }
-
-    fun openPowerManagementSettings() {
-        try {
-            val intent = Intent().apply {
-                component = android.content.ComponentName(
-                    "com.miui.securitycenter",
-                    "com.miui.permcenter.autostart.AutoStartManagementActivity"
-                )
-            }
-            startActivity(intent)
-        } catch (e: Exception) {
-            try {
-                val intent = Intent().apply {
-                    action = android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS
-                }
-                startActivity(intent)
-            } catch (ex: Exception) {
-                val intent = Intent(android.provider.Settings.ACTION_SETTINGS)
-                startActivity(intent)
-            }
-        }
-    }
-
-    private fun askNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                // FCM SDK (and your app) can post notifications.
-            } else {
-                // Directly ask for the permission
-                requestPermissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-            }
-        }
-    }
-
-    private fun startLocationUpdates() {
-        val intent = Intent(this, com.example.tasama.service.LocationService::class.java).apply {
-            action = com.example.tasama.service.LocationService.ACTION_START
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
-        }
-    }
-
-    private fun stopLocationService() {
-        val intent = Intent(this, com.example.tasama.service.LocationService::class.java).apply {
-            action = com.example.tasama.service.LocationService.ACTION_STOP
-        }
-        startService(intent)
     }
 
     private fun setNightMode(theme: AppTheme) {
@@ -361,32 +244,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun startBatteryMonitoring() {
-        val batteryStatus: Intent? = IntentFilter(Intent.ACTION_BATTERY_CHANGED).let { ifilter ->
-            this.registerReceiver(null, ifilter)
-        }
-
-        batteryStatus?.let { updateBatteryInfo(it) }
-
-        val batteryReceiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(context: android.content.Context, intent: android.content.Intent) {
-                updateBatteryInfo(intent)
-            }
-        }
-        registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-    }
-
-    private fun updateBatteryInfo(intent: Intent) {
-        val level: Int = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-        val scale: Int = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-        val batteryPct = level / scale.toFloat()
-
-        val status: Int = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-                status == BatteryManager.BATTERY_STATUS_FULL
-
-        partnerViewModel.updateBatteryLevel(batteryPct, isCharging)
-    }
 }
 
 @Preview

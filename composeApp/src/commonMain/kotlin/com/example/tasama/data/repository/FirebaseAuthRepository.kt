@@ -1,7 +1,5 @@
 package com.example.tasama.data.repository
 
-import com.example.tasama.domain.model.Activity
-import com.example.tasama.domain.model.ActivityCategory
 import com.example.tasama.domain.model.User
 import com.example.tasama.domain.repository.*
 import dev.gitlive.firebase.Firebase
@@ -18,10 +16,7 @@ class FirebaseAuthRepository(
     private val savingsRepository: Lazy<SavingsRepository>,
     private val transactionRepository: Lazy<TransactionRepository>,
     private val presenceRepository: Lazy<PresenceRepository>,
-    private val aiChatRepository: Lazy<AIChatRepository>,
-    private val placeRepository: Lazy<PlaceRepository>,
-    private val activityRepository: Lazy<ActivityRepository>,
-    private val geofenceMonitor: Lazy<com.example.tasama.domain.service.GeofenceMonitor>
+    private val aiChatRepository: Lazy<AIChatRepository>
 ) : AuthRepository {
     private val auth = Firebase.auth
     private val firestore = Firebase.firestore
@@ -124,8 +119,6 @@ class FirebaseAuthRepository(
         savingsRepository.value.cleanup()
         transactionRepository.value.cleanup()
         aiChatRepository.value.cleanup()
-        placeRepository.value.cleanup()
-        geofenceMonitor.value.cleanup()
     }
 
     override suspend fun signOut() {
@@ -314,43 +307,7 @@ class FirebaseAuthRepository(
         }
     }
 
-    override suspend fun updateLocation(uid: String, lat: Double, lon: Double, speed: Float?, accuracy: Float?) {
-        try {
-            val timestamp = Clock.System.now().toEpochMilliseconds()
-            firestore.collection("users").document(uid).updateFields {
-                "latitude" to lat
-                "longitude" to lon
-                "speed" to speed
-                "accuracy" to accuracy
-                "lastLocationUpdate" to timestamp
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
 
-
-
-    override suspend fun updateBatteryLevel(uid: String, level: Float, isCharging: Boolean) {
-        try {
-            firestore.collection("users").document(uid).updateFields {
-                "batteryLevel" to level
-                "isCharging" to isCharging
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-
-    override suspend fun updateConnectionType(uid: String, type: String) {
-        try {
-            firestore.collection("users").document(uid).updateFields {
-                "connectionType" to type
-            }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
 
     override suspend fun addContact(uid: String, contactUid: String): Result<Unit> {
         return try {
@@ -388,223 +345,10 @@ class FirebaseAuthRepository(
         }
     }
 
-    override suspend fun sendPartnerRequest(uid: String, partnerShortId: String): Result<Unit> {
-        return try {
-            val sender = getUser(uid) ?: return Result.failure(Exception("User not found"))
-            if (sender.partnerId != null) return Result.failure(Exception("You already have a partner"))
-            if (sender.partnerRequestTo != null) return Result.failure(Exception("You already have a pending outgoing request"))
-            if (sender.partnerRequestFrom != null) return Result.failure(Exception("You have a pending incoming request. Please accept or decline it first."))
 
-            val partnerUid = getUserIdFromShortId(partnerShortId)
-                ?: return Result.failure(Exception("Partner not found"))
 
-            if (partnerUid == uid) {
-                return Result.failure(Exception("You cannot link with yourself"))
-            }
 
-            // Check if partner is already linked or has a pending request
-            val partner = getUser(partnerUid) ?: return Result.failure(Exception("Partner not found"))
-            if (partner.partnerId != null) return Result.failure(Exception("This user already has a partner"))
-            if (partner.partnerRequestFrom != null || partner.partnerRequestTo != null) {
-                return Result.failure(Exception("This user already has a pending request"))
-            }
 
-            // Update sender
-            firestore.collection("users").document(uid).updateFields {
-                "partnerRequestTo" to partnerUid
-            }
-            // Update recipient
-            firestore.collection("users").document(partnerUid).updateFields {
-                "partnerRequestFrom" to uid
-            }
-
-            // Log activity for both
-            activityRepository.value.logActivity(
-                Activity(
-                    userId = uid,
-                    userName = sender.name,
-                    affectedUserId = partnerUid,
-                    affectedUserName = partner.name,
-                    category = ActivityCategory.PARTNER,
-                    type = "PARTNER_REQUEST",
-                    title = "Partner Request",
-                    details = "Sent a partner request to ${partner.name}",
-                    timestamp = Clock.System.now().toEpochMilliseconds(),
-                    metadata = mapOf("targetUids" to "$uid,$partnerUid")
-                )
-            )
-
-            // Send notification
-            sendNotification(
-                targetUid = partnerUid,
-                title = "Partner Request",
-                body = "${sender.name} wants to link with you!",
-                type = "PARTNER_REQUEST",
-                senderName = sender.name,
-                senderPhoto = sender.avatarUrl
-            )
-
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    override suspend fun acceptPartnerRequest(uid: String, anniversaryDate: Long): Result<Unit> {
-        return try {
-            val user = getUser(uid) ?: return Result.failure(Exception("User not found"))
-            if (user.partnerId != null) return Result.failure(Exception("You already have a partner"))
-            
-            val partnerUid = user.partnerRequestFrom ?: return Result.failure(Exception("No pending request"))
-            val partner = getUser(partnerUid) ?: return Result.failure(Exception("Partner not found"))
-
-            if (partner.partnerId != null) {
-                // Partner linked with someone else in the meantime
-                firestore.collection("users").document(uid).updateFields { "partnerRequestFrom" to null }
-                return Result.failure(Exception("This user is no longer available"))
-            }
-
-            // Link both users
-            val userContactIds = if (!user.contactIds.contains(partnerUid)) {
-                user.contactIds + partnerUid
-            } else {
-                user.contactIds
-            }
-
-            val partnerContactIds = if (!partner.contactIds.contains(uid)) {
-                partner.contactIds + uid
-            } else {
-                partner.contactIds
-            }
-
-            firestore.collection("users").document(uid).updateFields {
-                "partnerId" to partnerUid
-                "anniversaryDate" to anniversaryDate
-                "partnerRequestFrom" to null
-                "contactIds" to userContactIds
-            }
-            firestore.collection("users").document(partnerUid).updateFields {
-                "partnerId" to uid
-                "anniversaryDate" to anniversaryDate
-                "partnerRequestTo" to null
-                "contactIds" to partnerContactIds
-            }
-
-            // Send notification
-            sendNotification(
-                targetUid = partnerUid,
-                title = "Partner Request Accepted",
-                body = "${user.name} accepted your partner request!",
-                type = "PARTNER_ACCEPT",
-                senderName = user.name,
-                senderPhoto = user.avatarUrl
-            )
-
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    override suspend fun declinePartnerRequest(uid: String): Result<Unit> {
-        return try {
-            val user = getUser(uid) ?: return Result.failure(Exception("User not found"))
-            val partnerUid = user.partnerRequestFrom ?: return Result.failure(Exception("No pending request"))
-
-            firestore.collection("users").document(uid).updateFields { "partnerRequestFrom" to null }
-            firestore.collection("users").document(partnerUid).updateFields { "partnerRequestTo" to null }
-
-            // Send notification
-            sendNotification(
-                targetUid = partnerUid,
-                title = "Partner Request Declined",
-                body = "${user.name} declined your partner request.",
-                type = "PARTNER_DECLINE",
-                senderName = user.name,
-                senderPhoto = user.avatarUrl
-            )
-
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    override suspend fun cancelPartnerRequest(uid: String): Result<Unit> {
-        return try {
-            val user = getUser(uid) ?: return Result.failure(Exception("User not found"))
-            val partnerUid = user.partnerRequestTo ?: return Result.failure(Exception("No pending request"))
-
-            firestore.collection("users").document(uid).updateFields { "partnerRequestTo" to null }
-            firestore.collection("users").document(partnerUid).updateFields { "partnerRequestFrom" to null }
-
-            // Send notification
-            sendNotification(
-                targetUid = partnerUid,
-                title = "Partner Request Cancelled",
-                body = "${user.name} cancelled the partner request.",
-                type = "PARTNER_CANCEL",
-                senderName = user.name,
-                senderPhoto = user.avatarUrl
-            )
-
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    override suspend fun unlinkPartner(uid: String): Result<Unit> {
-        return try {
-            val user = getUser(uid) ?: return Result.failure(Exception("User not found"))
-            val partnerId = user.partnerId
-
-            if (partnerId != null) {
-                firestore.collection("users").document(uid).updateFields { 
-                    "partnerId" to null 
-                    "anniversaryDate" to null
-                }
-                firestore.collection("users").document(partnerId).updateFields { 
-                    "partnerId" to null 
-                    "anniversaryDate" to null
-                }
-
-                // Send notification
-                sendNotification(
-                    targetUid = partnerId,
-                    title = "Partner Unlinked",
-                    body = "${user.name} has unlinked from you.",
-                    type = "PARTNER_UNLINK",
-                    senderName = user.name,
-                    senderPhoto = user.avatarUrl
-                )
-            }
-
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    override suspend fun updateAnniversaryDate(uid: String, date: Long): Result<Unit> {
-        return try {
-            val user = getUser(uid) ?: return Result.failure(Exception("User not found"))
-            val partnerId = user.partnerId
-
-            firestore.collection("users").document(uid).updateFields {
-                "anniversaryDate" to date
-            }
-            if (partnerId != null) {
-                firestore.collection("users").document(partnerId).updateFields {
-                    "anniversaryDate" to date
-                }
-            }
-
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
 
     override suspend fun sendNotification(
         targetUid: String,

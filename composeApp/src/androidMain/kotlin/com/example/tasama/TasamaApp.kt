@@ -36,10 +36,6 @@ class TasamaApp : Application() {
         
         createNotificationChannel()
 
-        // Initialize Google Maps with the latest renderer
-        com.google.android.gms.maps.MapsInitializer.initialize(this, com.google.android.gms.maps.MapsInitializer.Renderer.LATEST) {
-            android.util.Log.d("MapsInitializer", "Maps SDK initialized with: $it")
-        }
     }
 
     private fun createNotificationChannel() {

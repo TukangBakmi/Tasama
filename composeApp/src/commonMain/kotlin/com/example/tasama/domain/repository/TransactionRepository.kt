@@ -14,6 +14,8 @@ interface TransactionRepository : SessionCleanupRepository {
         transaction: Transaction
     )
 
+    suspend fun updateTransaction(transaction: Transaction)
+
     suspend fun deleteTransaction(
         transactionId: String
     )

@@ -29,7 +29,6 @@ import androidx.navigation.navArgument
 import androidx.navigation.NavType
 import com.example.tasama.navigation.BottomNavItem
 import com.example.tasama.presentation.ai.AIScreen
-import com.example.tasama.presentation.chat.ChatListScreen
 import com.example.tasama.presentation.chat.ChatScreen
 import com.example.tasama.presentation.chat.UserDetailScreen
 import com.example.tasama.presentation.components.AppSnackbar
@@ -43,8 +42,8 @@ import com.example.tasama.presentation.components.TransientFeedbackOverlay
 import com.example.tasama.presentation.dashboard.DashboardScreen
 import com.example.tasama.presentation.login.LoginScreen
 import com.example.tasama.presentation.notifications.NotificationsScreen
-import com.example.tasama.presentation.partner.PartnerScreen
 import com.example.tasama.presentation.profile.ProfileScreen
+import com.example.tasama.presentation.transaction.TransactionListScreen
 import com.example.tasama.presentation.savings.SavingsScreen
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -79,10 +78,10 @@ fun MainScreen(
     }
 
     val items = listOf(
-        BottomNavItem.Dashboard,
+        BottomNavItem.Home,
+        BottomNavItem.Transactions,
         BottomNavItem.Savings,
-        BottomNavItem.Chat,
-        BottomNavItem.Partner,
+        BottomNavItem.Assistant,
         BottomNavItem.Profile
     )
     val pagerState = rememberPagerState(pageCount = { items.size })
@@ -91,10 +90,10 @@ fun MainScreen(
     LaunchedEffect(navigateToTab, authState) {
         if (navigateToTab != null && authState is AuthState.Authenticated) {
             val pageIndex = when (navigateToTab) {
-                "dashboard" -> 0
-                "savings" -> 1
-                "chat" -> 2
-                "partner" -> 3
+                "dashboard", "home", "partner" -> 0
+                "transactions" -> 1
+                "savings" -> 2
+                "ai", "assistant", "chat" -> 3
                 "profile" -> 4
                 else -> -1
             }
@@ -172,10 +171,7 @@ fun MainScreen(
                             LaunchedEffect(Unit) {
                                 println("DEBUG: [TasamaSplash] MainScreen - AuthState.Authenticated (Navigating to Dashboard)")
                             }
-                            val hasPartner by viewModel.hasPartner.collectAsState()
                             val settings by viewModel.settings.collectAsState()
-                            val unreadCount by viewModel.unreadChannelsCount.collectAsState()
-                            val hasPendingRequest by viewModel.hasPendingPartnerRequest.collectAsState()
                             val hasPendingSavingsInvitations by viewModel.hasPendingSavingsInvitations.collectAsState()
                             val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -209,11 +205,8 @@ fun MainScreen(
                                             val density = LocalDensity.current
                                             val isKeyboardVisible = WindowInsets.ime.getBottom(density) > 0
 
-                                            val currentItem = items[pagerState.currentPage]
-                                            val isPartnerLinking = currentItem == BottomNavItem.Partner && !hasPartner
-                                            
                                             AnimatedVisibility(
-                                                visible = !isKeyboardVisible || isPartnerLinking,
+                                                visible = !isKeyboardVisible,
                                                 enter = slideInVertically(initialOffsetY = { it }),
                                                 exit = slideOutVertically(targetOffsetY = { it })
                                             ) {
@@ -229,35 +222,7 @@ fun MainScreen(
                                                             },
                                                             icon = {
                                                                 when (item) {
-                                                                    BottomNavItem.Chat if unreadCount > 0 -> {
-                                                                        BadgedBox(
-                                                                            badge = {
-                                                                                Badge(
-                                                                                    modifier = Modifier
-                                                                                        .size(8.dp)
-                                                                                        .offset(x = 4.dp, y = (-4).dp),
-                                                                                    containerColor = MaterialTheme.colorScheme.primary
-                                                                                )
-                                                                            }
-                                                                        ) {
-                                                                            Text(item.emoji)
-                                                                        }
-                                                                    }
                                                                     BottomNavItem.Savings if hasPendingSavingsInvitations -> {
-                                                                        BadgedBox(
-                                                                            badge = {
-                                                                                Badge(
-                                                                                    modifier = Modifier
-                                                                                        .size(8.dp)
-                                                                                        .offset(x = 4.dp, y = (-4).dp),
-                                                                                    containerColor = MaterialTheme.colorScheme.primary
-                                                                                )
-                                                                            }
-                                                                        ) {
-                                                                            Text(item.emoji)
-                                                                        }
-                                                                    }
-                                                                    BottomNavItem.Partner if hasPendingRequest -> {
                                                                         BadgedBox(
                                                                             badge = {
                                                                                 Badge(
@@ -284,63 +249,41 @@ fun MainScreen(
                                         },
                                         contentWindowInsets = WindowInsets(0)
                                     ) { padding ->
-                                        val currentItem = items[pagerState.currentPage]
-                                        val isGuest = (authState as? AuthState.Authenticated)?.isGuest == true
-                                        val partnerMapEnabled = settings.partnerMapEnabled
-
                                         HorizontalPager(
                                             state = pagerState,
                                             modifier = Modifier.fillMaxSize(),
-                                            beyondViewportPageCount = 0,
-                                            userScrollEnabled = if (currentItem == BottomNavItem.Partner) {
-                                                !hasPartner || !settings.partnerMapEnabled
-                                            } else true
+                                            beyondViewportPageCount = 0
                                         ) { page ->
                                             Box(
                                                 modifier = Modifier.fillMaxSize()
                                                     .padding(padding)
                                             ) {
                                                 when (items[page]) {
-                                                    BottomNavItem.Dashboard -> DashboardScreen(
+                                                    BottomNavItem.Home -> DashboardScreen(
                                                         onNavigateToSavings = {
-                                                            scope.launch {
-                                                                pagerState.scrollToPage(1)
-                                                            }
-                                                        },
-                                                        onNavigateToPartner = {
-                                                            scope.launch {
-                                                                pagerState.scrollToPage(3)
-                                                            }
+                                                            scope.launch { pagerState.scrollToPage(2) }
                                                         },
                                                         onNavigateToSavingsDetail = { spaceId ->
                                                             navController.navigate("savings_detail/$spaceId")
                                                         },
                                                         onNavigateToAI = {
-                                                            navController.navigate("ai_chat")
+                                                            scope.launch { pagerState.scrollToPage(3) }
                                                         },
                                                         onNavigateToNotifications = {
                                                             navController.navigate("notifications?initialTab=0")
                                                         }
                                                     )
 
+                                                    BottomNavItem.Transactions -> TransactionListScreen(currency = settings.currency)
+
                                                     BottomNavItem.Savings -> SavingsScreen(
                                                         onNavigateToDetail = { spaceId: String ->
                                                             navController.navigate("savings_detail/$spaceId")
                                                         }
                                                     )
-                                                    BottomNavItem.Chat -> ChatListScreen(
-                                                        onChannelClick = { channelId ->
-                                                            navController.navigate("chat_room/$channelId")
-                                                        },
-                                                        onAIClick = {
-                                                            navController.navigate("ai_chat")
-                                                        }
-                                                    )
-
-                                                    BottomNavItem.Partner -> PartnerScreen(
-                                                        onNavigateToNotifications = {
-                                                            navController.navigate("notifications?initialTab=1")
-                                                        }
+                                                    BottomNavItem.Assistant -> AIScreen(
+                                                        viewModel = koinViewModel(),
+                                                        onBackClick = { scope.launch { pagerState.scrollToPage(0) } }
                                                     )
                                                     BottomNavItem.Profile -> ProfileScreen()
                                                 }
@@ -481,10 +424,10 @@ fun MainScreen(
                                             if (route.startsWith("tabs/")) {
                                                 val target = route.substringAfter("tabs/")
                                                 val index = when (target) {
-                                                    "dashboard" -> 0
-                                                    "savings" -> 1
-                                                    "chat" -> 2
-                                                    "partner" -> 3
+                                                    "dashboard", "home", "partner" -> 0
+                                                    "transactions" -> 1
+                                                    "savings" -> 2
+                                                    "ai", "assistant", "chat" -> 3
                                                     "profile" -> 4
                                                     else -> -1
                                                 }

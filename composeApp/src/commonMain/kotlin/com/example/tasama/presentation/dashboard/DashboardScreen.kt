@@ -39,18 +39,20 @@ import kotlinx.coroutines.flow.filterNotNull
 import org.koin.compose.viewmodel.koinViewModel
 import kotlin.time.Instant
 import kotlin.time.Clock
+import kotlinx.coroutines.launch
 
 @Composable
 fun DashboardScreen(
     viewModel: DashboardViewModel = koinViewModel(),
     onNavigateToSavings: () -> Unit = {},
-    onNavigateToPartner: () -> Unit = {},
     onNavigateToSavingsDetail: (String) -> Unit = {},
     onNavigateToAI: () -> Unit = {},
     onNavigateToNotifications: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = com.example.tasama.presentation.main.LocalSnackbarHostState.current
+    val scope = rememberCoroutineScope()
+    var showAddTransactionDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         snapshotFlow { uiState.error }
@@ -63,7 +65,12 @@ fun DashboardScreen(
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        contentWindowInsets = WindowInsets(0)
+        contentWindowInsets = WindowInsets(0),
+        floatingActionButton = {
+            FloatingActionButton(onClick = { showAddTransactionDialog = true }) {
+                Icon(Icons.Default.Add, contentDescription = "Add transaction")
+            }
+        }
     ) { paddingValues ->
         val statusBarPadding = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         
@@ -132,15 +139,9 @@ fun DashboardScreen(
                 )
             }
 
-            // 5. Invitations & Requests
+            // 5. Savings invitations
             item(key = "notifications_section") {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    if (uiState.hasPendingPartnerRequest) {
-                        PendingPartnerRequestSection(
-                            onViewPartner = onNavigateToPartner
-                        )
-                    }
-
                     if (uiState.pendingInvitations.isNotEmpty()) {
                         PendingInvitationsSection(
                             count = uiState.pendingInvitations.size,
@@ -154,6 +155,20 @@ fun DashboardScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+    }
+
+    if (showAddTransactionDialog) {
+        AddTransactionDialog(
+            onDismiss = { showAddTransactionDialog = false },
+            isSaving = uiState.isSavingTransaction,
+            currency = uiState.currency,
+            onConfirm = { transaction ->
+                viewModel.addTransaction(transaction) {
+                    showAddTransactionDialog = false
+                    scope.launch { snackbarHostState.showSnackbar("Transaction saved") }
+                }
+            }
+        )
     }
 }
 
@@ -748,60 +763,6 @@ fun QuickActionsRow(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.5f),
                 modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-fun PendingPartnerRequestSection(
-    onViewPartner: () -> Unit
-) {
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onViewPartner() },
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.3f),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp, 
-            MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.secondary),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Notifications,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.onSecondary
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = "Pending partner request",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Text(
-                text = "View",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.padding(horizontal = 8.dp)
             )
         }
     }

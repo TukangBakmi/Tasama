@@ -36,7 +36,6 @@ class SavingsViewModel(
     private var invitationJob: Job? = null
     private var activityJob: Job? = null
     private var myInvitationsJob: Job? = null
-    private var partnerJob: Job? = null
 
     init {
         observeUserSession()
@@ -52,22 +51,12 @@ class SavingsViewModel(
                     loadSavings()
                     loadContacts(uid)
                     loadMyInvitations()
-                    observePartnerStatus(uid)
                 }
             }
         }
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
                 _uiState.update { it.copy(userCurrency = settings.currency) }
-            }
-        }
-    }
-
-    private fun observePartnerStatus(uid: String) {
-        partnerJob?.cancel()
-        partnerJob = viewModelScope.launch {
-            authRepository.getUserFlow(uid).collect { user ->
-                _uiState.update { it.copy(currentUser = user) }
             }
         }
     }
@@ -79,7 +68,6 @@ class SavingsViewModel(
         invitationJob?.cancel()
         activityJob?.cancel()
         myInvitationsJob?.cancel()
-        partnerJob?.cancel()
     }
 
     private fun loadContacts(uid: String) {

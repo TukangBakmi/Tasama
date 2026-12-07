@@ -4,7 +4,6 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import com.example.tasama.domain.model.AppSettings
 import com.example.tasama.domain.model.AppTheme
-import com.example.tasama.domain.model.BatteryMode
 import com.example.tasama.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -18,20 +17,9 @@ class DataStoreSettingsRepository(
         val CURRENCY = stringPreferencesKey("currency")
         val NOTIFICATIONS = booleanPreferencesKey("notifications")
         
-        val PARTNER_MAP_ENABLED = booleanPreferencesKey("partner_map_enabled")
-        val BATTERY_MODE = stringPreferencesKey("battery_mode")
-        val LOVE_NUDGE_ENABLED = booleanPreferencesKey("love_nudge_enabled")
         val WEATHER_WIDGET_ENABLED = booleanPreferencesKey("weather_widget_enabled")
         val DASHBOARD_ENABLED = booleanPreferencesKey("dashboard_enabled")
         val PLACES_ENABLED = booleanPreferencesKey("places_enabled")
-        val REMINDER_NOTIFICATIONS_ENABLED = booleanPreferencesKey("reminder_notifications_enabled")
-        val REMINDER_MARKERS_ENABLED = booleanPreferencesKey("reminder_markers_enabled")
-        val TOGETHER_ALERT_ENABLED = booleanPreferencesKey("together_alert_enabled")
-        val LOW_BATTERY_ALERT_ENABLED = booleanPreferencesKey("low_battery_alert_enabled")
-        val OTW_ALERT_ENABLED = booleanPreferencesKey("otw_alert_enabled")
-        val SPEEDING_ALERT_ENABLED = booleanPreferencesKey("speeding_alert_enabled")
-        val TRAFFIC_LAYER_ENABLED = booleanPreferencesKey("traffic_layer_enabled")
-        val MAP_DARK_THEME_ENABLED = booleanPreferencesKey("map_dark_theme_enabled")
         
         val UNDO_TRANSACTION_ID = stringPreferencesKey("undo_transaction_id")
         val UNDO_SPACE_ID = stringPreferencesKey("undo_space_id")
@@ -46,20 +34,9 @@ class DataStoreSettingsRepository(
             theme = AppTheme.valueOf(preferences[PreferencesKeys.THEME] ?: AppTheme.SYSTEM.name),
             currency = preferences[PreferencesKeys.CURRENCY] ?: "IDR",
             notificationsEnabled = preferences[PreferencesKeys.NOTIFICATIONS] ?: true,
-            partnerMapEnabled = preferences[PreferencesKeys.PARTNER_MAP_ENABLED] ?: true,
-            batteryMode = BatteryMode.valueOf(preferences[PreferencesKeys.BATTERY_MODE] ?: BatteryMode.BALANCED.name),
-            loveNudgeEnabled = preferences[PreferencesKeys.LOVE_NUDGE_ENABLED] ?: true,
             weatherWidgetEnabled = preferences[PreferencesKeys.WEATHER_WIDGET_ENABLED] ?: true,
             dashboardEnabled = preferences[PreferencesKeys.DASHBOARD_ENABLED] ?: true,
             placesEnabled = preferences[PreferencesKeys.PLACES_ENABLED] ?: true,
-            reminderNotificationsEnabled = preferences[PreferencesKeys.REMINDER_NOTIFICATIONS_ENABLED] ?: true,
-            reminderMarkersEnabled = preferences[PreferencesKeys.REMINDER_MARKERS_ENABLED] ?: true,
-            togetherAlertEnabled = preferences[PreferencesKeys.TOGETHER_ALERT_ENABLED] ?: true,
-            lowBatteryAlertEnabled = preferences[PreferencesKeys.LOW_BATTERY_ALERT_ENABLED] ?: true,
-            otwAlertEnabled = preferences[PreferencesKeys.OTW_ALERT_ENABLED] ?: true,
-            speedingAlertEnabled = preferences[PreferencesKeys.SPEEDING_ALERT_ENABLED] ?: true,
-            trafficLayerEnabled = preferences[PreferencesKeys.TRAFFIC_LAYER_ENABLED] ?: false,
-            mapDarkThemeEnabled = preferences[PreferencesKeys.MAP_DARK_THEME_ENABLED] ?: false,
             undoTransactionId = preferences[PreferencesKeys.UNDO_TRANSACTION_ID],
             undoSpaceId = preferences[PreferencesKeys.UNDO_SPACE_ID],
             undoMessageId = preferences[PreferencesKeys.UNDO_MESSAGE_ID],
@@ -86,34 +63,6 @@ class DataStoreSettingsRepository(
         }
     }
 
-    override suspend fun updatePartnerMapEnabled(enabled: Boolean) {
-        dataStore.edit { preferences -> preferences[PreferencesKeys.PARTNER_MAP_ENABLED] = enabled }
-    }
-
-    override suspend fun updateBatteryMode(mode: BatteryMode) {
-        dataStore.edit { preferences -> preferences[PreferencesKeys.BATTERY_MODE] = mode.name }
-    }
-
-    override suspend fun updateLoveNudgeEnabled(enabled: Boolean) {
-        dataStore.edit { preferences -> preferences[PreferencesKeys.LOVE_NUDGE_ENABLED] = enabled }
-    }
-
-    override suspend fun updateTogetherAlertEnabled(enabled: Boolean) {
-        dataStore.edit { preferences -> preferences[PreferencesKeys.TOGETHER_ALERT_ENABLED] = enabled }
-    }
-
-    override suspend fun updateLowBatteryAlertEnabled(enabled: Boolean) {
-        dataStore.edit { preferences -> preferences[PreferencesKeys.LOW_BATTERY_ALERT_ENABLED] = enabled }
-    }
-
-    override suspend fun updateOtwAlertEnabled(enabled: Boolean) {
-        dataStore.edit { preferences -> preferences[PreferencesKeys.OTW_ALERT_ENABLED] = enabled }
-    }
-
-    override suspend fun updateSpeedingAlertEnabled(enabled: Boolean) {
-        dataStore.edit { preferences -> preferences[PreferencesKeys.SPEEDING_ALERT_ENABLED] = enabled }
-    }
-
     override suspend fun updateWeatherWidgetEnabled(enabled: Boolean) {
         dataStore.edit { preferences -> preferences[PreferencesKeys.WEATHER_WIDGET_ENABLED] = enabled }
     }
@@ -124,22 +73,6 @@ class DataStoreSettingsRepository(
 
     override suspend fun updatePlacesEnabled(enabled: Boolean) {
         dataStore.edit { preferences -> preferences[PreferencesKeys.PLACES_ENABLED] = enabled }
-    }
-
-    override suspend fun updateReminderNotificationsEnabled(enabled: Boolean) {
-        dataStore.edit { preferences -> preferences[PreferencesKeys.REMINDER_NOTIFICATIONS_ENABLED] = enabled }
-    }
-
-    override suspend fun updateReminderMarkersEnabled(enabled: Boolean) {
-        dataStore.edit { preferences -> preferences[PreferencesKeys.REMINDER_MARKERS_ENABLED] = enabled }
-    }
-
-    override suspend fun updateTrafficLayerEnabled(enabled: Boolean) {
-        dataStore.edit { preferences -> preferences[PreferencesKeys.TRAFFIC_LAYER_ENABLED] = enabled }
-    }
-
-    override suspend fun updateMapDarkThemeEnabled(enabled: Boolean) {
-        dataStore.edit { preferences -> preferences[PreferencesKeys.MAP_DARK_THEME_ENABLED] = enabled }
     }
 
     override suspend fun setUndoTransaction(

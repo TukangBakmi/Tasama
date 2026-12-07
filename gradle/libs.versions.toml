@@ -1,5 +1,5 @@
 [versions]
-agp = "9.4.1"
+agp = "9.5.3"
 android-compileSdk = "36"
 android-minSdk = "26"
 android-targetSdk = "36"
@@ -27,10 +27,7 @@ androidx-auth-credentials = "1.6.0"
 androidx-auth-play-services = "1.6.0"
 googleid = "1.2.0"
 datastore = "1.2.1"
-play-services-location = "21.3.0"
-google-maps-compose = "8.3.0"
 googleServices = "4.5.0"
-google-maps = "20.0.0"
 filekit = "0.8.8"
 coil3 = "3.5.0"
 glide = "4.16.0"
@@ -82,9 +79,6 @@ firebase-database = { module = "dev.gitlive:firebase-database", version.ref = "f
 firebase-messaging = { module = "dev.gitlive:firebase-messaging", version.ref = "firebase-messaging" }
 datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastore" }
 okio = { module = "com.squareup.okio:okio", version.ref = "okio" }
-play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "play-services-location" }
-google-maps-compose = { group = "com.google.maps.android", name = "maps-compose", version.ref = "google-maps-compose" }
-google-maps = { group = "com.google.android.gms", name = "play-services-maps", version.ref = "google-maps" }
 filekit-compose = { module = "io.github.vinceglb:filekit-compose", version.ref = "filekit" }
 filekit-core = { module = "io.github.vinceglb:filekit-core", version.ref = "filekit" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil3" }

@@ -6,11 +6,14 @@ import com.example.tasama.data.remote.GroqService
 import com.example.tasama.domain.model.ChatMessage
 import com.example.tasama.domain.model.MessageSender
 import com.example.tasama.domain.model.SavingsTransaction
+import com.example.tasama.domain.model.Transaction
 import com.example.tasama.domain.model.TransactionType
 import com.example.tasama.domain.repository.AIChatRepository
 import com.example.tasama.domain.repository.AuthRepository
 import com.example.tasama.domain.repository.SavingsRepository
 import com.example.tasama.domain.repository.SettingsRepository
+import com.example.tasama.domain.repository.TransactionRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import com.example.tasama.util.formatCurrency
@@ -18,12 +21,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.tasama.data.remote.GroqException
 import com.example.tasama.presentation.components.TransientFeedback
-import kotlinx.datetime.Instant
+import kotlin.time.Instant
+import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.number
 import kotlinx.datetime.toLocalDateTime
@@ -39,7 +44,8 @@ class AIViewModel(
     private val aiChatRepository: AIChatRepository,
     private val groqService: GroqService,
     private val authRepository: AuthRepository,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val transactionRepository: TransactionRepository,
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AIUiState())
@@ -253,8 +259,9 @@ class AIViewModel(
 
     fun sendMessage() {
         val trimmedText = _uiState.value.inputText.trim()
-        if (trimmedText.isEmpty()) return
+        if (trimmedText.isEmpty() || _uiState.value.isTyping) return
 
+        _uiState.update { it.copy(isTyping = true) }
         val now = Clock.System.now().toEpochMilliseconds()
         val userMessage = ChatMessage(
             id = "user_$now",
@@ -267,15 +274,12 @@ class AIViewModel(
         viewModelScope.launch {
             try {
                 aiChatRepository.saveMessage(userMessage)
-                _uiState.update {
-                    it.copy(
-                        inputText = "",
-                        isTyping = true
-                    )
-                }
+                _uiState.update { it.copy(inputText = "") }
                 processAIResponse(trimmedText, userMessage.id)
             } catch (e: Exception) {
-                _uiState.update { it.copy(error = e.message ?: "Failed to send message") }
+                _uiState.update {
+                    it.copy(isTyping = false, error = e.message ?: "Failed to send message")
+                }
             }
         }
     }
@@ -287,6 +291,69 @@ class AIViewModel(
         val allSpaces = _uiState.value.savingsSpaces.joinToString(", ") { it.name }
 
         viewModelScope.launch {
+            val settings = settingsRepository.settings.first()
+            val timeZone = TimeZone.currentSystemDefault()
+            val today = Clock.System.now().toLocalDateTime(timeZone).date
+            val personalTransactions = transactionRepository.getTransactions()
+            val personalFinanceContext = withContext(Dispatchers.Default) {
+                val monthTransactions = personalTransactions.filter { transaction ->
+                    val date = Instant.fromEpochMilliseconds(transaction.createdAt).toLocalDateTime(timeZone).date
+                    date.year == today.year && date.month == today.month
+                }
+                val monthIncome = monthTransactions.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
+                val monthExpenses = monthTransactions.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+                val monthlyCategories = monthTransactions
+                    .filter { it.type == TransactionType.EXPENSE }
+                    .groupBy { it.category }
+                    .map { (category, items) -> "$category: ${items.sumOf { it.amount }.formatCurrency(settings.currency)}" }
+                    .joinToString()
+                    .ifBlank { "Belum ada pengeluaran bulan ini" }
+                val monthlyTotals = personalTransactions
+                    .groupBy { transaction ->
+                        Instant.fromEpochMilliseconds(transaction.createdAt).toLocalDateTime(timeZone).date.let {
+                            "${it.year}-${it.month.number.toString().padStart(2, '0')}"
+                        }
+                    }
+                    .entries.sortedBy { it.key }
+                    .map { entry ->
+                        val income = entry.value.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
+                        val expenses = entry.value.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
+                        "${entry.key}: pemasukan ${income.formatCurrency(settings.currency)}, pengeluaran ${expenses.formatCurrency(settings.currency)}"
+                    }
+                    .joinToString("\n")
+                    .ifBlank { "Belum ada transaksi pribadi" }
+                val latestTransactions = personalTransactions
+                    .sortedByDescending { it.createdAt }
+                    .take(60)
+                    .joinToString("\n") { transaction ->
+                        val date = Instant.fromEpochMilliseconds(transaction.createdAt).toLocalDateTime(timeZone).date
+                        "- $date | ${transaction.type} | ${transaction.amount.formatCurrency(settings.currency)} | ${transaction.category} | ${transaction.note}"
+                    }
+                    .ifBlank { "Belum ada transaksi pribadi" }
+                listOf(
+                    "Bulan ini: pemasukan ${monthIncome.formatCurrency(settings.currency)}, pengeluaran ${monthExpenses.formatCurrency(settings.currency)}.",
+                    "Pengeluaran bulan ini per kategori: $monthlyCategories",
+                    "Ringkasan transaksi per bulan: $monthlyTotals",
+                    "Maksimal 60 transaksi terbaru, tanggal | jenis | nominal | kategori | catatan:",
+                    latestTransactions
+                ).joinToString("\n")
+            }
+            val savingsSummary = _uiState.value.savingsSpaces.joinToString("\n") { space ->
+                val target = space.targetAmount?.formatCurrency(space.currency) ?: "belum ditentukan"
+                val progress = space.targetAmount?.takeIf { it > 0L }
+                    ?.let { "${(space.balance.toDouble() * 100.0 / it).toInt().coerceIn(0, 100)}%" } ?: "tanpa target"
+                "- ${space.name}: saldo ${space.balance.formatCurrency(space.currency)}, target $target, progres $progress"
+            }.ifBlank { "Belum ada Savings Space" }
+            val activeSpaceTransactions = activeSpace?.let { savingsRepository.getTransactions(it.id).first() }.orEmpty()
+            val recentSavingsActivity = activeSpaceTransactions
+                .sortedByDescending { it.timestamp }
+                .take(20)
+                .joinToString("\n") { transaction ->
+                    val date = Instant.fromEpochMilliseconds(transaction.timestamp).toLocalDateTime(timeZone).date
+                    "- $date | ${transaction.type} | ${transaction.amount.formatCurrency(transaction.currency)} | ${transaction.note}"
+                }
+                .ifBlank { "Belum ada kontribusi di Savings Space ini" }
+
             val prompt = """
                 Anda adalah Sir Quack, asisten keuangan pribadi yang cerdas dan ramah dalam aplikasi Tasama. 
                 Anda saat ini berada di dalam Savings Space: "$spaceName".
@@ -294,39 +361,39 @@ class AIViewModel(
 
                 Daftar semua Savings Space yang tersedia untuk pengguna: $allSpaces.
 
-                Tugas Anda adalah:
-                1. Membantu pengguna mencatat transaksi keuangan (nabung/pengeluaran).
-                2. Menjawab pertanyaan umum atau sekadar mengobrol santai (casual chat).
-                3. Selalu bersikap ramah dan menggunakan persona bebek yang cerdas (Sir Quack).
-
-                DETEKSI SAVINGS SPACE:
-                - Perhatikan apakah pengguna menyebutkan nama Savings Space lain dari daftar di atas dalam pesan mereka.
-                - Jika pengguna menyebutkan nama space (misal: "di Japan", "untuk Nikah"), identifikasi space tersebut.
-                - Jika tidak ada space yang disebutkan, gunakan space saat ini ("$spaceName").
-
-                ATURAN TRANSAKSI:
-                - Jika pengguna ingin menabung (income): Panggil tool `CREATE_TRANSACTION` dengan type INCOME.
-                - Jika pengguna ingin mencatat pengeluaran (expense): Panggil tool `CREATE_TRANSACTION` dengan type EXPENSE.
-                - Jika pengguna ingin membatalkan transaksi terakhir: Panggil tool `DELETE_TRANSACTION`.
-                - Jika pengguna ingin memperbaiki kesalahan data transaksi terakhir (seperti nominal salah): Panggil tool `UPDATE_TRANSACTION`.
-
-                KONVERSI NOMINAL:
-                - "k" = x1.000, "jt" = x1.000.000. (Contoh: "50k" -> 50000, "1.5jt" -> 1500000)
+                DATA KEUANGAN AKTUAL DAN ATURAN:
+                - Gunakan hanya angka dan transaksi yang disediakan. Jangan mengarang saldo, transaksi, jumlah, kategori, atau tren.
+                - Untuk periode yang tidak bisa dihitung dari data yang tersedia, jelaskan batas datanya dan jangan menebak.
+                - Pengeluaran sehari-hari, gaji, pemasukan, dan transaksi pribadi memakai action CREATE_PERSONAL_TRANSACTION.
+                - Hanya kontribusi tabungan yang jelas diminta pengguna memakai action CREATE_TRANSACTION dan masuk ke Savings Space.
+                - Jangan menyimpan pengeluaran harian ke Savings Space.
+                - Untuk membatalkan atau memperbaiki transaksi Savings Space terakhir gunakan DELETE_TRANSACTION atau UPDATE_TRANSACTION.
+                - Tanggal tanpa tanggal eksplisit adalah hari ini. Tanggal eksplisit harus dikeluarkan sebagai YYYY-MM-DD.
+                - Jika nominal, jenis, atau tanggal transaksi ambigu, gunakan action NONE dan tanyakan detail yang diperlukan.
+                - Pilih kategori pengeluaran dari Food, Transport, Shopping, Bills, Entertainment, Health, Other.
+                - Pilih kategori pemasukan dari Salary, Investment, Gift, Other.
+                - Konversi nominal: "k" = 1.000 dan "jt" = 1.000.000.
+                - Jawab pertanyaan ringkasan, kategori, periode, progres tabungan, dan anggaran dari konteks data aktual.
 
                 PENTING: Gunakan JSON mode. Kembalikan data dalam format JSON yang valid.
                 
-                OUTPUT FORMAT (JSON):
+                DATA PRIBADI AKTUAL:
+                Tanggal: $today. Mata uang: ${settings.currency}.
+                $personalFinanceContext
+                Savings Space dan progres aktual:
+                $savingsSummary
+                20 kontribusi terbaru di space aktif:
+                $recentSavingsActivity
+
+                OUTPUT FORMAT (JSON VALID):
                 {
-                  "action": "CREATE_TRANSACTION" | "UPDATE_TRANSACTION" | "DELETE_TRANSACTION" | "NONE",
-                  "target_space_name": "string (Nama space yang dideteksi, atau null jika tidak ada)",
-                  "transactions": [ 
-                    { "type": "INCOME"|"EXPENSE", "amount": number, "category": "string", "note": "string" }
+                  "action": "CREATE_PERSONAL_TRANSACTION" | "CREATE_TRANSACTION" | "UPDATE_TRANSACTION" | "DELETE_TRANSACTION" | "NONE",
+                  "target_space_name": "nama Savings Space atau null",
+                  "transactions": [
+                    { "type": "INCOME"|"EXPENSE", "amount": number, "category": "string", "note": "string", "date": "YYYY-MM-DD" }
                   ],
-                  "correction_data": {
-                     "amount": number (optional),
-                     "note": "string (optional)"
-                  },
-                  "reply": "Respon ramah Anda ke pengguna (Sir Quack persona)"
+                  "correction_data": { "amount": number, "note": "string" },
+                  "reply": "balasan untuk pengguna"
                 }
 
                 INFO TRANSAKSI TERAKHIR (Gunakan jika action adalah UPDATE_TRANSACTION atau DELETE_TRANSACTION):
@@ -397,6 +464,78 @@ class AIViewModel(
             }
 
             when (action) {
+                "CREATE_PERSONAL_TRANSACTION" -> {
+                    val transactionsArray = jsonElement["transactions"]?.jsonArray.orEmpty()
+                    if (transactionsArray.isEmpty()) {
+                        saveAiMessage("Bisa sebutkan nominal, jenis transaksi (pemasukan atau pengeluaran), dan tanggalnya?")
+                        _uiState.update { it.copy(isTyping = false) }
+                        return
+                    }
+                    if (userId.isBlank()) {
+                        saveAiMessage("Silakan masuk kembali sebelum mencatat transaksi.")
+                        _uiState.update { it.copy(isTyping = false) }
+                        return
+                    }
+
+                    val timeZone = TimeZone.currentSystemDefault()
+                    val today = Clock.System.now().toLocalDateTime(timeZone).date
+                    val currency = settingsRepository.settings.first().currency
+                    val transactionsToCreate = mutableListOf<Transaction>()
+                    for ((index, item) in transactionsArray.withIndex()) {
+                        val data = item.jsonObject
+                        val type = when (data["type"]?.jsonPrimitive?.content?.uppercase()) {
+                            "INCOME" -> TransactionType.INCOME
+                            "EXPENSE" -> TransactionType.EXPENSE
+                            else -> null
+                        }
+                        val amount = data["amount"]?.jsonPrimitive?.content?.let {
+                            it.toLongOrNull() ?: it.toDoubleOrNull()?.toLong()
+                        } ?: 0L
+                        if (type == null || amount <= 0L) {
+                            saveAiMessage("Nominal atau jenis transaksinya belum jelas. Berapa jumlahnya, dan apakah ini pemasukan atau pengeluaran?")
+                            _uiState.update { it.copy(isTyping = false) }
+                            return
+                        }
+
+                        val categoryOptions = if (type == TransactionType.EXPENSE) {
+                            listOf("Food", "Transport", "Shopping", "Bills", "Entertainment", "Health", "Other")
+                        } else {
+                            listOf("Salary", "Investment", "Gift", "Other")
+                        }
+                        val requestedCategory = data["category"]?.jsonPrimitive?.content.orEmpty()
+                        val category = categoryOptions.firstOrNull { it.equals(requestedCategory, ignoreCase = true) } ?: "Other"
+                        val note = data["note"]?.jsonPrimitive?.content.orEmpty()
+                        val dateText = data["date"]?.jsonPrimitive?.content.orEmpty()
+                        val date = if (dateText.isBlank()) today else runCatching { kotlinx.datetime.LocalDate.parse(dateText) }.getOrNull()
+                        if (date == null) {
+                            saveAiMessage("Tanggal transaksinya belum jelas. Tanggal berapa yang ingin dicatat?")
+                            _uiState.update { it.copy(isTyping = false) }
+                            return
+                        }
+                        val createdAt = date.atStartOfDayIn(timeZone).toEpochMilliseconds()
+                        transactionsToCreate += Transaction(
+                            id = "ai_${userMessageId}_$index",
+                            userId = userId,
+                            amount = amount,
+                            type = type,
+                            category = category,
+                            note = note,
+                            createdAt = createdAt
+                        )
+                    }
+
+                    try {
+                        transactionsToCreate.forEach { transactionRepository.addTransaction(it) }
+                        val summary = transactionsToCreate.joinToString("\n") { transaction ->
+                            val kind = if (transaction.type == TransactionType.INCOME) "Pemasukan" else "Pengeluaran"
+                            val date = Instant.fromEpochMilliseconds(transaction.createdAt).toLocalDateTime(timeZone).date
+                            "$kind ${transaction.amount.formatCurrency(currency)} · ${transaction.category} · $date"
+                        }
+                        saveAiMessage("Tercatat:\n$summary")
+                    } catch (_: Exception) {
+                        saveAiMessage("Transaksi belum berhasil disimpan. Silakan coba lagi.")
+                    }
+                }
                 "DELETE_TRANSACTION" -> {
                     if (activeSpaceId != null && lastTx != null) {
                         try {

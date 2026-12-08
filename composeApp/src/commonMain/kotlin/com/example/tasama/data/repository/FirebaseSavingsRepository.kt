@@ -4,6 +4,8 @@ import com.example.tasama.domain.model.*
 import com.example.tasama.domain.repository.ActivityRepository
 import com.example.tasama.domain.repository.AuthRepository
 import com.example.tasama.domain.repository.SavingsRepository
+import com.example.tasama.domain.repository.TransactionRepository
+import com.example.tasama.domain.repository.SettingsRepository
 import com.example.tasama.util.formatAmount
 import dev.gitlive.firebase.Firebase
 import dev.gitlive.firebase.firestore.firestore
@@ -12,13 +14,18 @@ import dev.gitlive.firebase.firestore.FieldPath
 import dev.gitlive.firebase.firestore.where
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlin.time.Clock
 
 class FirebaseSavingsRepository(
     private val authRepository: AuthRepository,
-    private val activityRepository: ActivityRepository
+    private val activityRepository: ActivityRepository,
+    private val legacyTransactionRepository: TransactionRepository,
+    private val settingsRepository: SettingsRepository
 ) : SavingsRepository {
     private val firestore = Firebase.firestore
+    private val defaultSavingsMutex = Mutex()
     private val spacesCollection = firestore.collection("savings_spaces")
     private val invitationsCollection = firestore.collection("savings_invitations")
 
@@ -35,21 +42,107 @@ class FirebaseSavingsRepository(
     override fun getSavingsSpaces(): Flow<List<SavingsSpace>> {
         return authRepository.userId.flatMapLatest { uid ->
             if (uid == null) flowOf(emptyList())
-            else {
-                spacesCollection
-                    .where(FieldPath("memberIds"), arrayContains = uid)
-                    .snapshots
-                    .map { snapshot ->
-                        snapshot.documents
-                            .map { it.data<SavingsSpace>() }
-                            .filter { !it.isArchived }
-                    }.catch { e ->
-                        println("Firestore Savings Error: ${e.message}")
-                        emit(emptyList())
-                    }
+            else flow {
+                ensureDefaultPersonalSavings(uid)
+                emitAll(
+                    spacesCollection
+                        .where(FieldPath("memberIds"), arrayContains = uid)
+                        .snapshots
+                        .map { snapshot ->
+                            snapshot.documents
+                                .map { it.data<SavingsSpace>() }
+                                .filter { !it.isArchived }
+                        }
+                )
+            }.catch { e ->
+                println("Firestore Savings Error: ${e.message}")
+                emit(emptyList())
             }
         }
     }
+
+    override suspend fun ensureDefaultPersonalSavings(): SavingsSpace {
+        val uid = authRepository.getCurrentUserId() ?: throw Exception("Not authenticated")
+        return ensureDefaultPersonalSavings(uid)
+    }
+
+    private suspend fun ensureDefaultPersonalSavings(uid: String): SavingsSpace =
+        defaultSavingsMutex.withLock {
+            val user = authRepository.getUser(uid)
+            val id = "default_$uid"
+            val ref = spacesCollection.document(id)
+            var snapshot = ref.get()
+            if (!snapshot.exists) {
+                val now = Clock.System.now().toEpochMilliseconds()
+                val preferredCurrency = settingsRepository.settings.first().currency
+                val member = SavingsMember(
+                    userId = uid,
+                    name = user?.name ?: "You",
+                    avatarUrl = user?.avatarUrl,
+                    role = MemberRole.OWNER,
+                    joinedAt = now
+                )
+                val defaultSpace = SavingsSpace(
+                    id = id,
+                    name = "My Savings",
+                    description = "Your personal transactions",
+                    icon = "💰",
+                    type = SavingsSpaceType.PERSONAL,
+                    ownerId = uid,
+                    ownerIds = listOf(uid),
+                    memberIds = listOf(uid),
+                    members = listOf(member),
+                    currency = preferredCurrency,
+                    isDefault = true,
+                    legacyTransactionsMigrated = false,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                ref.set(defaultSpace)
+                snapshot = ref.get()
+            }
+
+            var space = snapshot.data<SavingsSpace>().copy(
+                id = id,
+                ownerId = uid,
+                ownerIds = listOf(uid),
+                memberIds = listOf(uid),
+                members = snapshot.data<SavingsSpace>().members.ifEmpty {
+                    listOf(SavingsMember(userId = uid, name = user?.name ?: "You", role = MemberRole.OWNER))
+                },
+                isDefault = true,
+                type = SavingsSpaceType.PERSONAL
+            )
+            if (!space.legacyTransactionsMigrated) {
+                val existingIds = getTransactions(id).first().mapTo(mutableSetOf()) { it.id }
+                legacyTransactionRepository.getTransactions()
+                    .filter { it.userId == uid }
+                    .forEach { old ->
+                        val migratedId = "legacy_${old.id.ifBlank { old.createdAt.toString() }}"
+                        if (migratedId !in existingIds) {
+                            addTransaction(
+                                id,
+                                SavingsTransaction(
+                                    id = migratedId,
+                                    spaceId = id,
+                                    userId = uid,
+                                    userName = user?.name ?: "You",
+                                    amount = old.amount,
+                                    currency = space.currency,
+                                    type = old.type,
+                                    note = old.note,
+                                    category = old.category.ifBlank { "Other" },
+                                    timestamp = old.createdAt
+                                )
+                            )
+                        }
+                    }
+                ref.update("legacyTransactionsMigrated" to true)
+                snapshot = ref.get()
+                space = snapshot.data<SavingsSpace>()
+            }
+            space
+        }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun getSavingsSpace(id: String): Flow<SavingsSpace?> {
@@ -113,30 +206,15 @@ class FirebaseSavingsRepository(
             joinedAt = now
         ))
 
-        // Special logic for COUPLE type
-        if (space.type == SavingsSpaceType.COUPLE) {
-            val partnerId = user.partnerId ?: throw Exception("Partner required for Couple Space")
-            val partner = authRepository.getUser(partnerId) ?: throw Exception("Partner not found")
-            
-            if (!memberIds.contains(partnerId)) {
-                memberIds.add(partnerId)
-                ownerIds.add(partnerId)
-                members.add(SavingsMember(
-                    userId = partnerId,
-                    name = partner.name,
-                    avatarUrl = partner.avatarUrl,
-                    role = MemberRole.OWNER, // Both are owners/full access
-                    joinedAt = now
-                ))
-            }
-        }
-
         val finalSpace = space.copy(
             id = id,
+            type = if (space.type == SavingsSpaceType.PERSONAL) SavingsSpaceType.PERSONAL else SavingsSpaceType.GROUP,
             ownerId = uid,
             ownerIds = ownerIds,
             memberIds = memberIds,
             members = members,
+            isDefault = false,
+            legacyTransactionsMigrated = true,
             createdAt = now,
             updatedAt = now
         )
@@ -159,8 +237,24 @@ class FirebaseSavingsRepository(
         val now = Clock.System.now().toEpochMilliseconds()
         
         val oldSpace = spacesCollection.document(space.id).get().data<SavingsSpace>()
+        if (oldSpace.ownerId != uid) throw Exception("Only owner can update the space")
         
-        spacesCollection.document(space.id).set(space.copy(updatedAt = now))
+        spacesCollection.document(space.id).set(
+            space.copy(
+                ownerId = oldSpace.ownerId,
+                ownerIds = oldSpace.ownerIds.ifEmpty { listOf(oldSpace.ownerId) },
+                memberIds = oldSpace.memberIds,
+                members = oldSpace.members,
+                balance = oldSpace.balance,
+                isDefault = oldSpace.isDefault,
+                legacyTransactionsMigrated = oldSpace.legacyTransactionsMigrated,
+                lastTransactionId = oldSpace.lastTransactionId,
+                lastInvitationId = oldSpace.lastInvitationId,
+                type = if (oldSpace.isDefault) SavingsSpaceType.PERSONAL
+                    else if (space.type == SavingsSpaceType.PERSONAL) SavingsSpaceType.PERSONAL else SavingsSpaceType.GROUP,
+                updatedAt = now
+            )
+        )
         
         if (oldSpace.targetDate != space.targetDate) {
             logActivity(
@@ -197,8 +291,8 @@ class FirebaseSavingsRepository(
         }
         
         val space = spaceSnapshot.data<SavingsSpace>()
-        val isOwner = space.members.any { it.userId == uid && it.role == MemberRole.OWNER }
-        if (!isOwner) throw Exception("Only owner can delete the space")
+        if (space.isDefault) throw Exception("The default savings space cannot be deleted")
+        if (space.ownerId != uid) throw Exception("Only owner can delete the space")
 
         logActivity(
             spaceId = id,
@@ -238,14 +332,18 @@ class FirebaseSavingsRepository(
             spaceId = spaceId,
             userId = uid,
             userName = userName,
-            timestamp = now
+            timestamp = transaction.timestamp.takeIf { it > 0L } ?: now
         )
         
         var spaceName = "Space"
-        firestore.runTransaction {
+        val created = firestore.runTransaction {
             val spaceDoc = spacesCollection.document(spaceId)
-            val snapshot = get(spaceDoc)
-            val space = snapshot.data<SavingsSpace>()
+            val spaceSnapshot = get(spaceDoc)
+            val txSnapshot = get(transRef)
+            if (txSnapshot.exists) return@runTransaction false
+            val space = spaceSnapshot.data<SavingsSpace>()
+            if (uid !in space.memberIds || space.isArchived) throw Exception("You cannot add records to this savings space")
+            if (finalTransaction.amount <= 0L) throw Exception("Amount must be greater than zero")
             spaceName = space.name
             val newBalance = if (finalTransaction.type == TransactionType.INCOME) {
                 space.balance + finalTransaction.amount
@@ -253,9 +351,11 @@ class FirebaseSavingsRepository(
                 space.balance - finalTransaction.amount
             }
             
-            set(spaceDoc, space.copy(balance = newBalance, updatedAt = now))
+            set(spaceDoc, space.copy(balance = newBalance, updatedAt = now, lastTransactionId = transactionId))
             set(transRef, finalTransaction)
+            true
         }
+        if (!created) return
         val amountStr = "Rp ${transaction.amount.formatAmount()}"
         logActivity(
             spaceId = spaceId,
@@ -278,6 +378,7 @@ class FirebaseSavingsRepository(
             val spaceDoc = spacesCollection.document(spaceId)
             val snapshot = get(spaceDoc)
             val space = snapshot.data<SavingsSpace>()
+            if (space.ownerId != uid) throw Exception("Only the owner can edit transactions")
             spaceName = space.name
             val oldTransaction = get(transRef).data<SavingsTransaction>()
             
@@ -296,7 +397,7 @@ class FirebaseSavingsRepository(
             }
             
             set(spaceDoc, space.copy(balance = newBalance, updatedAt = now, currency = space.currency))
-            set(transRef, transaction.copy(currency = space.currency))
+            set(transRef, transaction.copy(spaceId = spaceId, currency = space.currency))
         }
         val amountStr = "Rp ${transaction.amount.formatAmount()}"
         logActivity(
@@ -319,6 +420,7 @@ class FirebaseSavingsRepository(
             val spaceDoc = spacesCollection.document(spaceId)
             val snapshot = get(spaceDoc)
             val space = snapshot.data<SavingsSpace>()
+            if (space.ownerId != uid) throw Exception("Only the owner can delete transactions")
             val transaction = get(transRef).data<SavingsTransaction>()
             
             val newBalance = if (transaction.type == TransactionType.INCOME) {
@@ -350,6 +452,8 @@ class FirebaseSavingsRepository(
         val user = authRepository.getUser(uid) ?: return
         val invitee = authRepository.getUser(inviteeId) ?: throw Exception("Invitee not found")
         val space = spacesCollection.document(spaceId).get().data<SavingsSpace>()
+        if (space.ownerId != uid) throw Exception("Only the owner can invite members")
+        if (space.type == SavingsSpaceType.PERSONAL || space.isDefault) throw Exception("Only group savings can have members")
         
         if (space.memberIds.contains(inviteeId)) throw Exception("User is already a member")
         
@@ -406,7 +510,12 @@ class FirebaseSavingsRepository(
     }
 
     override suspend fun cancelInvitation(invitationId: String) {
-        invitationsCollection.document(invitationId).update("status" to InvitationStatus.CANCELLED.name)
+        val uid = authRepository.getCurrentUserId() ?: return
+        val ref = invitationsCollection.document(invitationId)
+        val invitation = ref.get().data<SavingsInvitation>()
+        val space = spacesCollection.document(invitation.spaceId).get().data<SavingsSpace>()
+        if (uid != space.ownerId && uid != invitation.inviterId) throw Exception("Unauthorized")
+        ref.update("status" to InvitationStatus.CANCELLED.name)
     }
 
     override suspend fun acceptInvitation(invitationId: String) {
@@ -429,9 +538,6 @@ class FirebaseSavingsRepository(
             val inviteeRef = firestore.collection("users").document(uid)
             val inviteeUser = get(inviteeRef).data<User>()
             
-            val inviterRef = firestore.collection("users").document(invitation.inviterId)
-            val inviterUser = get(inviterRef).data<User>()
-
             // 2. WRITE PHASE: All writes must be executed after all reads
             val now = Clock.System.now().toEpochMilliseconds()
             
@@ -441,7 +547,10 @@ class FirebaseSavingsRepository(
             // Add member to Savings Space
             if (!space.memberIds.contains(uid)) {
                 val updatedMemberIds = space.memberIds + uid
-                val updatedMembers = space.members + SavingsMember(
+                val normalizedMembers = space.members.map { member ->
+                    member.copy(role = if (member.userId == space.ownerId) MemberRole.OWNER else MemberRole.MEMBER)
+                }
+                val updatedMembers = normalizedMembers + SavingsMember(
                     userId = uid,
                     name = inviteeUser.name,
                     avatarUrl = inviteeUser.avatarUrl,
@@ -450,20 +559,17 @@ class FirebaseSavingsRepository(
                 )
                 
                 set(spaceDoc, space.copy(
+                    type = if (space.type == SavingsSpaceType.PERSONAL) SavingsSpaceType.PERSONAL else SavingsSpaceType.GROUP,
+                    ownerIds = listOf(space.ownerId),
                     memberIds = updatedMemberIds,
                     members = updatedMembers,
+                    lastInvitationId = invitationId,
                     updatedAt = now
                 ))
             }
 
-            // Add inviter to invitee's contacts (User B adds User A)
             if (!inviteeUser.contactIds.contains(invitation.inviterId)) {
                 update(inviteeRef, "contactIds" to inviteeUser.contactIds + invitation.inviterId)
-            }
-            
-            // Add invitee to inviter's contacts (User A adds User B - mutual)
-            if (!inviterUser.contactIds.contains(uid)) {
-                update(inviterRef, "contactIds" to inviterUser.contactIds + uid)
             }
             
             successInfo = invitation.spaceId to inviteeUser.name
@@ -562,11 +668,8 @@ class FirebaseSavingsRepository(
         val spaceDoc = spacesCollection.document(spaceId)
         val space = spaceDoc.get().data<SavingsSpace>()
         
-        val isOwner = space.members.any { it.userId == currentUid && it.role == MemberRole.OWNER }
-        if (!isOwner) throw Exception("Only owner can remove members")
-        
-        val targetIsOwner = space.members.any { it.userId == userId && it.role == MemberRole.OWNER }
-        if (targetIsOwner) throw Exception("Owners cannot be removed")
+        if (space.ownerId != currentUid) throw Exception("Only owner can remove members")
+        if (userId == space.ownerId) throw Exception("The owner cannot be removed")
 
         val removedUserName = authRepository.getUserName(userId) ?: "User"
         
@@ -598,8 +701,8 @@ class FirebaseSavingsRepository(
         val spaceDoc = spacesCollection.document(spaceId)
         val space = spaceDoc.get().data<SavingsSpace>()
         
-        val isOwner = space.members.any { it.userId == uid && it.role == MemberRole.OWNER }
-        if (isOwner) throw Exception("Owner must transfer ownership before leaving")
+        if (space.isDefault) throw Exception("The default savings space cannot be left")
+        if (space.ownerId == uid) throw Exception("Owner must transfer ownership before leaving")
         
         val updatedMemberIds = space.memberIds - uid
         val updatedMembers = space.members.filter { it.userId != uid }
@@ -638,19 +741,14 @@ class FirebaseSavingsRepository(
         val spaceDoc = spacesCollection.document(spaceId)
         val space = spaceDoc.get().data<SavingsSpace>()
         
-        val isOwner = space.members.any { it.userId == currentUid && it.role == MemberRole.OWNER }
-        if (!isOwner) throw Exception("Only owner can transfer ownership")
+        if (space.ownerId != currentUid) throw Exception("Only owner can transfer ownership")
+        if (space.isDefault) throw Exception("Ownership of the default savings space cannot be transferred")
         if (!space.memberIds.contains(newOwnerId)) throw Exception("New owner must be a member")
         
-        val updatedMembers = space.members.map { 
-            when (it.userId) {
-                currentUid -> it.copy(role = MemberRole.MEMBER)
-                newOwnerId -> it.copy(role = MemberRole.OWNER)
-                else -> it
-            }
+        val updatedMembers = space.members.map {
+            it.copy(role = if (it.userId == newOwnerId) MemberRole.OWNER else MemberRole.MEMBER)
         }
-
-        val newOwnerIds = updatedMembers.filter { it.role == MemberRole.OWNER }.map { it.userId }
+        val newOwnerIds = listOf(newOwnerId)
         
         spaceDoc.set(space.copy(
             ownerId = newOwnerId,
@@ -690,12 +788,12 @@ class FirebaseSavingsRepository(
                 val space = spaceSnapshot.data<SavingsSpace>()
                 println("DEBUG: Convert to Group - Step 9: Savings Space document read successfully: ${space.name}")
                 
-                val isOwner = space.members.any { it.userId == uid && it.role == MemberRole.OWNER }
-                if (!isOwner) {
+                if (space.ownerId != uid) {
                     println("ERROR: Convert to Group - Step 10: Validation failed. Current user $uid is not an owner")
                     throw Exception("Only owner can convert the space")
                 }
                 
+                if (space.isDefault) throw Exception("The default savings space cannot be converted")
                 if (space.type != SavingsSpaceType.PERSONAL) {
                     println("ERROR: Convert to Group - Step 10: Validation failed. Space type is ${space.type}, expected PERSONAL")
                     throw Exception("Only Personal spaces can be converted to Group")
@@ -785,8 +883,8 @@ class FirebaseSavingsRepository(
         val spaceDoc = spacesCollection.document(spaceId)
         val space = spaceDoc.get().data<SavingsSpace>()
         
-        val isOwner = space.members.any { it.userId == uid && it.role == MemberRole.OWNER }
-        if (!isOwner) throw Exception("Only owner can archive the space")
+        if (space.isDefault) throw Exception("The default savings space cannot be archived")
+        if (space.ownerId != uid) throw Exception("Only owner can archive the space")
         
         spaceDoc.update("isArchived" to true)
     }

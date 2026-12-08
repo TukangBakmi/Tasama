@@ -20,5 +20,9 @@ data class AppSettings(
     val undoCreatedAt: Long? = null,
 
     // AI Selected Space
-    val lastAiSelectedSpaceId: String? = null
+    val lastAiSelectedSpaceId: String? = null,
+
+    // Optional Android bank notification import
+    val bankNotificationImportEnabled: Boolean = false,
+    val bankNotificationSavingsSpaceId: String? = null
 )

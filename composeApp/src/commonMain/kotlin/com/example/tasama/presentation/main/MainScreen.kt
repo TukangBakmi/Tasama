@@ -43,7 +43,6 @@ import com.example.tasama.presentation.dashboard.DashboardScreen
 import com.example.tasama.presentation.login.LoginScreen
 import com.example.tasama.presentation.notifications.NotificationsScreen
 import com.example.tasama.presentation.profile.ProfileScreen
-import com.example.tasama.presentation.transaction.TransactionListScreen
 import com.example.tasama.presentation.savings.SavingsScreen
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
@@ -63,7 +62,9 @@ fun MainScreen(
     navigateToTab: String? = null,
     onChannelNavigated: () -> Unit = {},
     onTabNavigated: () -> Unit = {},
-    onGoogleSignInClick: () -> Unit = {}
+    onGoogleSignInClick: () -> Unit = {},
+    notificationListenerAccessGranted: Boolean = false,
+    onOpenNotificationListenerSettings: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val authState by viewModel.authState.collectAsState()
@@ -79,7 +80,6 @@ fun MainScreen(
 
     val items = listOf(
         BottomNavItem.Home,
-        BottomNavItem.Transactions,
         BottomNavItem.Savings,
         BottomNavItem.Assistant,
         BottomNavItem.Profile
@@ -90,11 +90,10 @@ fun MainScreen(
     LaunchedEffect(navigateToTab, authState) {
         if (navigateToTab != null && authState is AuthState.Authenticated) {
             val pageIndex = when (navigateToTab) {
-                "dashboard", "home", "partner" -> 0
-                "transactions" -> 1
-                "savings" -> 2
-                "ai", "assistant", "chat" -> 3
-                "profile" -> 4
+                "dashboard", "home" -> 0
+                "transactions", "savings" -> 1
+                "ai", "assistant", "chat" -> 2
+                "profile" -> 3
                 else -> -1
             }
             
@@ -171,7 +170,6 @@ fun MainScreen(
                             LaunchedEffect(Unit) {
                                 println("DEBUG: [TasamaSplash] MainScreen - AuthState.Authenticated (Navigating to Dashboard)")
                             }
-                            val settings by viewModel.settings.collectAsState()
                             val hasPendingSavingsInvitations by viewModel.hasPendingSavingsInvitations.collectAsState()
                             val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -261,20 +259,18 @@ fun MainScreen(
                                                 when (items[page]) {
                                                     BottomNavItem.Home -> DashboardScreen(
                                                         onNavigateToSavings = {
-                                                            scope.launch { pagerState.scrollToPage(2) }
+                                                            scope.launch { pagerState.scrollToPage(1) }
                                                         },
                                                         onNavigateToSavingsDetail = { spaceId ->
                                                             navController.navigate("savings_detail/$spaceId")
                                                         },
                                                         onNavigateToAI = {
-                                                            scope.launch { pagerState.scrollToPage(3) }
+                                                            scope.launch { pagerState.scrollToPage(2) }
                                                         },
                                                         onNavigateToNotifications = {
                                                             navController.navigate("notifications?initialTab=0")
                                                         }
                                                     )
-
-                                                    BottomNavItem.Transactions -> TransactionListScreen(currency = settings.currency)
 
                                                     BottomNavItem.Savings -> SavingsScreen(
                                                         onNavigateToDetail = { spaceId: String ->
@@ -285,7 +281,10 @@ fun MainScreen(
                                                         viewModel = koinViewModel(),
                                                         onBackClick = { scope.launch { pagerState.scrollToPage(0) } }
                                                     )
-                                                    BottomNavItem.Profile -> ProfileScreen()
+                                                    BottomNavItem.Profile -> ProfileScreen(
+                                                        notificationListenerAccessGranted = notificationListenerAccessGranted,
+                                                        onOpenNotificationListenerSettings = onOpenNotificationListenerSettings
+                                                    )
                                                 }
                                             }
                                         }
@@ -424,11 +423,10 @@ fun MainScreen(
                                             if (route.startsWith("tabs/")) {
                                                 val target = route.substringAfter("tabs/")
                                                 val index = when (target) {
-                                                    "dashboard", "home", "partner" -> 0
-                                                    "transactions" -> 1
-                                                    "savings" -> 2
-                                                    "ai", "assistant", "chat" -> 3
-                                                    "profile" -> 4
+                                                    "dashboard", "home" -> 0
+                                                    "transactions", "savings" -> 1
+                                                    "ai", "assistant", "chat" -> 2
+                                                    "profile" -> 3
                                                     else -> -1
                                                 }
                                                 if (index != -1) {
@@ -520,9 +518,11 @@ fun MainScreen(
                                             navController.popBackStack()
                                         },
                                         onAddTransaction = { savingsViewModel.onAddTransactionClick(it) },
-                                        onConfirmAddTransaction = { amount, type, note ->
-                                            savingsViewModel.addTransaction(amount, type, note)
+                                        onConfirmAddTransaction = { amount, type, note, category, date ->
+                                            savingsViewModel.addTransaction(amount, type, note, category, date)
                                         },
+                                        onConfirmEditTransaction = { savingsViewModel.updateTransaction(it) },
+                                        isSavingTransaction = uiState.isSavingTransaction,
                                         onDismissAddTransaction = { savingsViewModel.onDismissAddTransaction() },
                                         onDeleteTransaction = { savingsViewModel.deleteTransaction(it.id) },
                                         onInvite = { savingsViewModel.onInviteClick(it) },

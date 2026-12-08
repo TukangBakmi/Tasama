@@ -16,6 +16,7 @@ import kotlinx.datetime.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
+import kotlin.random.Random
 
 class SavingsViewModel(
     private val repository: SavingsRepository,
@@ -142,7 +143,8 @@ class SavingsViewModel(
         val sb = StringBuilder()
         sb.append("TASAMA SAVINGS REPORT\n")
         sb.append("Space Name,\"${space.name}\"\n")
-        sb.append("Type,\"${space.type.name}\"\n")
+        val reportType = if (space.type == SavingsSpaceType.PERSONAL) "Personal" else "Group"
+        sb.append("Type,\"$reportType\"\n")
         sb.append("Currency,\"${space.currency}\"\n")
         sb.append("Current Balance,\"${space.balance}\"\n")
         if (space.targetAmount != null && space.targetAmount > 0) {
@@ -150,7 +152,7 @@ class SavingsViewModel(
         }
         sb.append("Total Transactions,\"${transactions.size}\"\n\n")
 
-        sb.append("Date,Time,Contributor,Type,Amount (${space.currency}),Notes\n")
+        sb.append("Date,Time,Contributor,Type,Category,Amount (${space.currency}),Notes\n")
 
         transactions.sortedByDescending { it.timestamp }.forEach { tx ->
             val instant = Instant.fromEpochMilliseconds(tx.timestamp)
@@ -163,7 +165,7 @@ class SavingsViewModel(
             val sign = if (tx.type == TransactionType.INCOME) "+" else "-"
             val notesStr = tx.note.replace("\"", "\"\"")
 
-            sb.append("\"$dateStr\",\"$timeStr\",\"${tx.userName}\",\"$typeStr\",\"$sign ${tx.amount}\",\"$notesStr\"\n")
+            sb.append("\"$dateStr\",\"$timeStr\",\"${tx.userName}\",\"$typeStr\",\"${tx.category}\",\"$sign ${tx.amount}\",\"$notesStr\"\n")
         }
 
         return sb.toString()
@@ -537,15 +539,23 @@ class SavingsViewModel(
         _uiState.update { it.copy(showAddTransactionDialog = false) }
     }
 
-    fun addTransaction(amount: Long, type: TransactionType, note: String) {
+    fun addTransaction(
+        amount: Long,
+        type: TransactionType,
+        note: String,
+        category: String = "Other",
+        timestamp: Long = Clock.System.now().toEpochMilliseconds()
+    ) {
+        if (_uiState.value.isSavingTransaction) return
         val spaceId = _uiState.value.selectedSpaceId ?: return
         val space = _uiState.value.selectedSpace
         val uid = authRepository.getCurrentUserId() ?: return
-        
+
         viewModelScope.launch {
+            _uiState.update { it.copy(isSavingTransaction = true, error = null) }
             try {
                 val transaction = SavingsTransaction(
-                    id = "tx_${Clock.System.now().toEpochMilliseconds()}",
+                    id = "manual_${Clock.System.now().toEpochMilliseconds()}_${Random.nextLong()}",
                     spaceId = spaceId,
                     userId = uid,
                     userName = authRepository.getUserName(uid) ?: "User",
@@ -553,18 +563,41 @@ class SavingsViewModel(
                     currency = space?.currency ?: "IDR",
                     type = type,
                     note = note,
-                    timestamp = Clock.System.now().toEpochMilliseconds()
+                    category = category,
+                    timestamp = timestamp
                 )
                 repository.addTransaction(spaceId, transaction)
-                onDismissAddTransaction()
+                _uiState.update { it.copy(showAddTransactionDialog = false) }
             } catch (e: Exception) {
                 _uiState.update { it.copy(error = e.message ?: "Failed to add transaction") }
+            } finally {
+                _uiState.update { it.copy(isSavingTransaction = false) }
+            }
+        }
+    }
+
+    fun updateTransaction(transaction: SavingsTransaction) {
+        if (_uiState.value.isSavingTransaction) return
+        val spaceId = _uiState.value.selectedSpaceId ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSavingTransaction = true, error = null) }
+            try {
+                repository.updateTransaction(spaceId, transaction)
+                _uiState.update { it.copy(showAddTransactionDialog = false) }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(error = e.message ?: "Failed to update transaction") }
+            } finally {
+                _uiState.update { it.copy(isSavingTransaction = false) }
             }
         }
     }
 
     fun deleteTransaction(transactionId: String) {
         val spaceId = _uiState.value.selectedSpaceId ?: return
+        if (!isOwner(_uiState.value.selectedSpace)) {
+            _uiState.update { it.copy(error = "Only the owner can edit or delete transactions") }
+            return
+        }
         viewModelScope.launch {
             try {
                 repository.deleteTransaction(spaceId, transactionId)
@@ -580,7 +613,7 @@ class SavingsViewModel(
 
     fun isOwner(space: SavingsSpace?): Boolean {
         val uid = authRepository.getCurrentUserId()
-        return space?.ownerId == uid || space?.ownerIds?.contains(uid) == true
+        return uid != null && space?.ownerId == uid
     }
 
     fun onMemberClick(member: SavingsMember) {

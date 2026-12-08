@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.Flow
 
 interface SavingsRepository : SessionCleanupRepository {
     fun getSavingsSpaces(): Flow<List<SavingsSpace>>
+    suspend fun ensureDefaultPersonalSavings(): SavingsSpace
     fun getSavingsSpace(id: String): Flow<SavingsSpace?>
     fun getTransactions(spaceId: String): Flow<List<SavingsTransaction>>
     suspend fun createSavingsSpace(space: SavingsSpace): String

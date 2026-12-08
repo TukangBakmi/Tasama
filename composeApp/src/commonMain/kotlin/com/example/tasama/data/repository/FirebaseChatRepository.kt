@@ -251,29 +251,13 @@ class FirebaseChatRepository(
         val newReadBy = mutableMapOf<String, Long>()
 
         if (otherParticipantId != null) {
-            // Check if the other user has this channel as their active channel
             try {
-                val otherUserDoc = firestore.collection("users").document(otherParticipantId).get()
-                val activeChannel = otherUserDoc.get<String?>("activeChannelId")
-                
-                // If they have the channel open, mark as read immediately
-                if (activeChannel == channelId) {
-                    shouldIncrementUnread = false
+                val presenceStatus = presenceRepository.getPresence(otherParticipantId).firstOrNull()
+                if (presenceStatus is PresenceState.Online) {
                     newDeliveredTo[otherParticipantId] = now
-                    newReadBy[otherParticipantId] = now
-                } else {
-                    // Check if they are online to mark as delivered
-                    try {
-                        val presenceStatus = presenceRepository.getPresence(otherParticipantId).firstOrNull()
-                        if (presenceStatus is PresenceState.Online) {
-                            newDeliveredTo[otherParticipantId] = now
-                        }
-                    } catch (e: Exception) {
-                        println("DEBUG: [CHAT] Error checking presence: ${e.message}")
-                    }
                 }
             } catch (e: Exception) {
-                println("DEBUG: [CHAT] Error fetching user active channel: ${e.message}")
+                println("DEBUG: [CHAT] Error checking presence: ${e.message}")
             }
         }
 
@@ -301,7 +285,7 @@ class FirebaseChatRepository(
     override suspend fun createChannelWithUser(otherUserId: String): String {
         val currentUserId = authRepository.getCurrentUserId() ?: throw Exception("Not logged in")
         val currentUserName = authRepository.getUserName(currentUserId) ?: "User"
-        val otherUserName = authRepository.getUserName(otherUserId) ?: "Partner"
+        val otherUserName = authRepository.getUserName(otherUserId) ?: "User"
 
         val channelId = if (currentUserId < otherUserId) "${currentUserId}_${otherUserId}" else "${otherUserId}_${currentUserId}"
         

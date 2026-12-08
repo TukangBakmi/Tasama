@@ -26,6 +26,8 @@ class DataStoreSettingsRepository(
         val UNDO_MESSAGE_ID = stringPreferencesKey("undo_message_id")
         val UNDO_CREATED_AT = longPreferencesKey("undo_created_at")
         val LAST_AI_SELECTED_SPACE_ID = stringPreferencesKey("last_ai_selected_space_id")
+        val BANK_NOTIFICATION_IMPORT_ENABLED = booleanPreferencesKey("bank_notification_import_enabled")
+        val BANK_NOTIFICATION_SAVINGS_SPACE_ID = stringPreferencesKey("bank_notification_savings_space_id")
         val DEVICE_ID = stringPreferencesKey("device_id")
     }
 
@@ -41,7 +43,9 @@ class DataStoreSettingsRepository(
             undoSpaceId = preferences[PreferencesKeys.UNDO_SPACE_ID],
             undoMessageId = preferences[PreferencesKeys.UNDO_MESSAGE_ID],
             undoCreatedAt = preferences[PreferencesKeys.UNDO_CREATED_AT],
-            lastAiSelectedSpaceId = preferences[PreferencesKeys.LAST_AI_SELECTED_SPACE_ID]
+            lastAiSelectedSpaceId = preferences[PreferencesKeys.LAST_AI_SELECTED_SPACE_ID],
+            bankNotificationImportEnabled = preferences[PreferencesKeys.BANK_NOTIFICATION_IMPORT_ENABLED] ?: false,
+            bankNotificationSavingsSpaceId = preferences[PreferencesKeys.BANK_NOTIFICATION_SAVINGS_SPACE_ID]
         )
     }
 
@@ -60,6 +64,17 @@ class DataStoreSettingsRepository(
     override suspend fun updateNotifications(enabled: Boolean) {
         dataStore.edit { preferences ->
             preferences[PreferencesKeys.NOTIFICATIONS] = enabled
+        }
+    }
+
+    override suspend fun updateBankNotificationImport(enabled: Boolean) {
+        dataStore.edit { preferences -> preferences[PreferencesKeys.BANK_NOTIFICATION_IMPORT_ENABLED] = enabled }
+    }
+
+    override suspend fun updateBankNotificationSavingsSpaceId(spaceId: String?) {
+        dataStore.edit { preferences ->
+            if (spaceId == null) preferences.remove(PreferencesKeys.BANK_NOTIFICATION_SAVINGS_SPACE_ID)
+            else preferences[PreferencesKeys.BANK_NOTIFICATION_SAVINGS_SPACE_ID] = spaceId
         }
     }
 

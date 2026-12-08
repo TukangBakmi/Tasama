@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
@@ -88,7 +90,6 @@ fun SavingsScreen(
             if (uiState.showAddSpaceDialog) {
                 AddSpaceDialog(
                     userCurrency = uiState.userCurrency,
-                    hasPartner = uiState.currentUser?.partnerId != null,
                     onDismiss = { viewModel.onDismissAddSpace() },
                     onConfirm = { name, target, date, icon, type, desc, currency ->
                         viewModel.addSpace(
@@ -122,8 +123,9 @@ fun SavingsScreen(
                     AddTransactionDialog(
                         currency = space.currency,
                         onDismiss = { viewModel.onDismissAddTransaction() },
-                        onConfirm = { amount, type, note ->
-                            viewModel.addTransaction(amount, type, note)
+                        isSaving = uiState.isSavingTransaction,
+                        onConfirm = { amount, type, note, category, date ->
+                            viewModel.addTransaction(amount, type, note, category, date)
                         }
                     )
                 }
@@ -158,8 +160,11 @@ fun SavingsContent(
     onAcceptInvite: (String) -> Unit,
     onDeclineInvite: (String) -> Unit
 ) {
-    val groupedSpaces = remember(uiState.savingsSpaces) {
-        uiState.savingsSpaces.groupBy { it.type }
+    val personalSpaces = remember(uiState.savingsSpaces) {
+        uiState.savingsSpaces.filter { it.type == SavingsSpaceType.PERSONAL }
+    }
+    val groupSpaces = remember(uiState.savingsSpaces) {
+        uiState.savingsSpaces.filter { it.type != SavingsSpaceType.PERSONAL }
     }
 
     LazyColumn(
@@ -201,13 +206,12 @@ fun SavingsContent(
                 }
             }
         } else {
-            SavingsSpaceType.entries.forEach { type ->
-                val spacesOfType = groupedSpaces[type] ?: emptyList()
+            listOf("Personal" to personalSpaces, "Group" to groupSpaces).forEach { (typeName, spacesOfType) ->
                 if (spacesOfType.isNotEmpty()) {
-                    item(key = "header_$type") {
+                    item(key = "header_$typeName") {
                         Column(modifier = Modifier.padding(top = 8.dp)) {
                             Text(
-                                text = type.name,
+                                text = typeName,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -355,7 +359,9 @@ fun SpaceDetailsScreen(
     currentUserId: String,
     onBack: () -> Unit,
     onAddTransaction: (String) -> Unit,
-    onConfirmAddTransaction: (Long, TransactionType, String) -> Unit,
+    onConfirmAddTransaction: (Long, TransactionType, String, String, Long) -> Unit,
+    onConfirmEditTransaction: (SavingsTransaction) -> Unit = {},
+    isSavingTransaction: Boolean = false,
     onDismissAddTransaction: () -> Unit,
     onInvite: (String) -> Unit,
     onEdit: (SavingsSpace) -> Unit,
@@ -396,7 +402,6 @@ fun SpaceDetailsScreen(
         return
     }
     val isPersonal = space.type == SavingsSpaceType.PERSONAL
-    val isCouple = space.type == SavingsSpaceType.COUPLE
     
     val tabs = remember(isPersonal) {
         if (isPersonal) listOf("Overview", "History")
@@ -410,13 +415,13 @@ fun SpaceDetailsScreen(
     var showLeaveConfirm by remember { mutableStateOf(false) }
     var showDeleteTransactionConfirm by remember { mutableStateOf(false) }
     var transactionToDelete by remember { mutableStateOf<SavingsTransaction?>(null) }
+    var transactionToEdit by remember { mutableStateOf<SavingsTransaction?>(null) }
     var showDatePicker by remember { mutableStateOf(false) }
     val datePickerState = rememberDatePickerState(
         initialSelectedDateMillis = space.targetDate
     )
 
-    // Override isOwner for Couple Spaces so both users see owner actions
-    val effectiveIsOwner = isOwner || (isCouple && space.memberIds.contains(currentUserId))
+    val effectiveIsOwner = isOwner
 
     Scaffold(
         topBar = {
@@ -449,14 +454,16 @@ fun SpaceDetailsScreen(
                                 expanded = showMenu,
                                 onDismissRequest = { showMenu = false }
                             ) {
-                                DropdownMenuItem(
-                                    text = { Text("Edit Space") },
-                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                                    onClick = {
-                                        showMenu = false
-                                        showEditDialog = true
-                                    }
-                                )
+                                if (!space.isDefault) {
+                                    DropdownMenuItem(
+                                        text = { Text("Edit Space") },
+                                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                        onClick = {
+                                            showMenu = false
+                                            showEditDialog = true
+                                        }
+                                    )
+                                }
                                 DropdownMenuItem(
                                     text = { Text("Export Report (CSV/Excel)") },
                                     leadingIcon = { Icon(Icons.Default.TableChart, contentDescription = null) },
@@ -465,7 +472,7 @@ fun SpaceDetailsScreen(
                                         onExportCsv()
                                     }
                                 )
-                                if (isPersonal) {
+                                if (isPersonal && !space.isDefault) {
                                     DropdownMenuItem(
                                         text = { Text("Convert to Group") },
                                         leadingIcon = { Icon(Icons.Default.Group, contentDescription = null) },
@@ -491,7 +498,7 @@ fun SpaceDetailsScreen(
                     modifier = Modifier.padding(16.dp).navigationBarsPadding(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    if (effectiveIsOwner) {
+                    if (!space.isDefault && effectiveIsOwner) {
                         OutlinedButton(
                             onClick = { showDeleteConfirm = true },
                             modifier = Modifier.weight(1f),
@@ -501,7 +508,7 @@ fun SpaceDetailsScreen(
                             Spacer(Modifier.width(8.dp))
                             Text("Delete")
                         }
-                    } else {
+                    } else if (!space.isDefault) {
                         OutlinedButton(
                             onClick = { showLeaveConfirm = true },
                             modifier = Modifier.weight(1f),
@@ -519,7 +526,7 @@ fun SpaceDetailsScreen(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Add Savings")
+                        Text("Add transaction")
                     }
                 }
             }
@@ -554,10 +561,12 @@ fun SpaceDetailsScreen(
                         0 -> OverviewTab(
                             space = space,
                             transactions = uiState.transactions,
+                            canManageTransactions = effectiveIsOwner,
                             onDeleteTransaction = { tx ->
                                 transactionToDelete = tx
                                 showDeleteTransactionConfirm = true
                             },
+                            onEditTransaction = { tx -> transactionToEdit = tx },
                             onExportCsv = onExportCsv
                         )
                         1 -> HistoryTab(uiState.activityHistory)
@@ -580,11 +589,31 @@ fun SpaceDetailsScreen(
                 }
             }
 
-            if (uiState.showAddTransactionDialog) {
+            if (uiState.showAddTransactionDialog || transactionToEdit != null) {
                 AddTransactionDialog(
                     currency = space.currency,
-                    onDismiss = onDismissAddTransaction,
-                    onConfirm = onConfirmAddTransaction
+                    initialTransaction = transactionToEdit,
+                    isSaving = isSavingTransaction,
+                    onDismiss = {
+                        transactionToEdit = null
+                        onDismissAddTransaction()
+                    },
+                    onConfirm = { amount, type, note, category, date ->
+                        val editing = transactionToEdit
+                        if (editing == null) onConfirmAddTransaction(amount, type, note, category, date)
+                        else {
+                            onConfirmEditTransaction(
+                                editing.copy(
+                                    amount = amount,
+                                    type = type,
+                                    note = note,
+                                    category = category,
+                                    timestamp = date
+                                )
+                            )
+                            transactionToEdit = null
+                        }
+                    }
                 )
             }
         }
@@ -626,7 +655,6 @@ fun SpaceDetailsScreen(
         AddSpaceDialog(
             initialSpace = space,
             userCurrency = space.currency,
-            hasPartner = uiState.currentUser?.partnerId != null,
             onDismiss = { showEditDialog = false },
             onConfirm = { name, target, date, icon, spaceType, desc, currency ->
                 onEdit(
@@ -756,6 +784,8 @@ fun OverviewTab(
     space: SavingsSpace,
     transactions: List<SavingsTransaction>,
     onDeleteTransaction: (SavingsTransaction) -> Unit,
+    canManageTransactions: Boolean = false,
+    onEditTransaction: (SavingsTransaction) -> Unit = {},
     onExportCsv: () -> Unit = {}
 ) {
     val deposits = remember(transactions) { transactions.filter { it.type == TransactionType.INCOME } }
@@ -882,7 +912,7 @@ fun OverviewTab(
             }
         }
 
-        // Partner Contribution Share Breakdown
+        // Group member contribution summary
         if (contributions.isNotEmpty() && totalDeposits > 0) {
             item {
                 Card(
@@ -900,7 +930,7 @@ fun OverviewTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "Partner Contribution Share",
+                                "Member Contributions",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1029,8 +1059,13 @@ fun OverviewTab(
                 }
             }
         } else {
-            items(transactions.take(10), key = { it.id }) { tx ->
-                TransactionListItem(tx, onDelete = { onDeleteTransaction(tx) })
+            items(transactions, key = { it.id }) { tx ->
+                TransactionListItem(
+                    tx,
+                    canManage = canManageTransactions,
+                    onEdit = { onEditTransaction(tx) },
+                    onDelete = { onDeleteTransaction(tx) }
+                )
             }
         }
     }
@@ -1194,14 +1229,14 @@ fun MembersTab(
     onCancelInvitation: (String) -> Unit,
     onMemberClick: (SavingsMember) -> Unit = {}
 ) {
-    val isCoupleSpace = space.type == SavingsSpaceType.COUPLE
+
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        if (isOwner && !isCoupleSpace) {
+        if (isOwner) {
             item {
                 Button(
                     onClick = onInvite,
@@ -1258,11 +1293,15 @@ fun MembersTab(
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(member.name, fontWeight = FontWeight.SemiBold)
-                        Text(member.role.name, style = MaterialTheme.typography.labelSmall, color = Color.Gray)
+                        Text(
+                            if (member.userId == space.ownerId) "Owner" else "Member",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.Gray
+                        )
                     }
                 }
                 
-                if (isOwner && member.userId != currentUserId && !isCoupleSpace) {
+                if (isOwner && member.userId != currentUserId && member.userId != space.ownerId) {
                     var showMemberOptions by remember { mutableStateOf(false) }
                     Box {
                         IconButton(onClick = { showMemberOptions = true }) {
@@ -1295,7 +1334,12 @@ fun MembersTab(
 }
 
 @Composable
-fun TransactionListItem(tx: SavingsTransaction, onDelete: () -> Unit) {
+fun TransactionListItem(
+    tx: SavingsTransaction,
+    canManage: Boolean = false,
+    onEdit: () -> Unit = {},
+    onDelete: () -> Unit
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1317,8 +1361,13 @@ fun TransactionListItem(tx: SavingsTransaction, onDelete: () -> Unit) {
                 fontWeight = FontWeight.Bold,
                 color = if (tx.type == TransactionType.INCOME) Color(0xFF2E7D32) else MaterialTheme.colorScheme.error
             )
-            IconButton(onClick = onDelete) {
-                Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = Color.Gray.copy(alpha = 0.5f))
+            if (canManage) {
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, contentDescription = "Edit transaction", modifier = Modifier.size(16.dp))
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, contentDescription = "Delete transaction", modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error)
+                }
             }
         }
     }
@@ -1329,7 +1378,6 @@ fun TransactionListItem(tx: SavingsTransaction, onDelete: () -> Unit) {
 fun AddSpaceDialog(
     initialSpace: SavingsSpace? = null,
     userCurrency: String,
-    hasPartner: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (String, Long?, Long?, String, SavingsSpaceType, String, String) -> Unit
 ) {
@@ -1337,15 +1385,14 @@ fun AddSpaceDialog(
     var description by remember { mutableStateOf(initialSpace?.description ?: "") }
     var targetText by remember { mutableStateOf(initialSpace?.targetAmount?.toString() ?: "") }
     var icon by remember { mutableStateOf(initialSpace?.icon ?: "💰") }
-    var type by remember { mutableStateOf(initialSpace?.type ?: SavingsSpaceType.PERSONAL) }
+    var type by remember {
+        mutableStateOf(
+            if (initialSpace?.type == SavingsSpaceType.COUPLE) SavingsSpaceType.GROUP
+            else initialSpace?.type ?: SavingsSpaceType.PERSONAL
+        )
+    }
     var currency by remember { mutableStateOf(initialSpace?.currency ?: userCurrency) }
 
-    // Reactively disable Couple type if partner is removed
-    LaunchedEffect(hasPartner) {
-        if (initialSpace == null && !hasPartner && type == SavingsSpaceType.COUPLE) {
-            type = SavingsSpaceType.PERSONAL
-        }
-    }
     var targetDate by remember { mutableStateOf(initialSpace?.targetDate) }
     var showDatePicker by remember { mutableStateOf(false) }
 
@@ -1575,10 +1622,7 @@ fun AddSpaceDialog(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SavingsSpaceType.entries.forEach { spaceType ->
-
-                            val isCouple = spaceType == SavingsSpaceType.COUPLE
-                            val enabled = !isCouple || hasPartner
+                        listOf(SavingsSpaceType.PERSONAL, SavingsSpaceType.GROUP).forEach { spaceType ->
                             val selected = type == spaceType
 
                             Box(
@@ -1598,23 +1642,20 @@ fun AddSpaceDialog(
                                             MaterialTheme.colorScheme.primary
                                         else
                                             MaterialTheme.colorScheme.outline.copy(
-                                                alpha = if (enabled) 0.5f else 0.2f
+                                                alpha = 0.5f
                                             ),
                                         shape = RoundedCornerShape(10.dp)
                                     )
-                                    .clickable(enabled = enabled) {
+                                    .clickable {
                                         type = spaceType
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = spaceType.name,
+                                    text = if (spaceType == SavingsSpaceType.PERSONAL) "Personal" else "Group",
                                     fontSize = 11.sp,
                                     maxLines = 1,
                                     color = when {
-                                        !enabled ->
-                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-
                                         selected ->
                                             MaterialTheme.colorScheme.onPrimary
 
@@ -1626,13 +1667,7 @@ fun AddSpaceDialog(
                         }
                     }
 
-                    if (!hasPartner) {
-                        Text(
-                            text = "Link a partner first to use Couple Savings",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    }
+
                 }
             }
         },
@@ -1773,49 +1808,123 @@ private fun UserSelectionItem(user: User, onSelect: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddTransactionDialog(
     currency: String,
+    initialTransaction: SavingsTransaction? = null,
+    isSaving: Boolean = false,
     onDismiss: () -> Unit,
-    onConfirm: (Long, TransactionType, String) -> Unit
+    onConfirm: (Long, TransactionType, String, String, Long) -> Unit
 ) {
-    var amountText by remember { mutableStateOf("") }
-    var type by remember { mutableStateOf(TransactionType.INCOME) }
-    var note by remember { mutableStateOf("") }
+    var amountText by remember { mutableStateOf(initialTransaction?.amount?.toString().orEmpty()) }
+    var type by remember { mutableStateOf(initialTransaction?.type ?: TransactionType.EXPENSE) }
+    var note by remember { mutableStateOf(initialTransaction?.note.orEmpty()) }
+    var category by remember { mutableStateOf(initialTransaction?.category ?: "Food") }
+    var dateMillis by remember {
+        mutableLongStateOf(initialTransaction?.timestamp ?: Clock.System.now().toEpochMilliseconds())
+    }
+    var showDatePicker by remember { mutableStateOf(false) }
+    val categories = if (type == TransactionType.EXPENSE) {
+        listOf("Food", "Transport", "Shopping", "Bills", "Entertainment", "Health", "Other")
+    } else {
+        listOf("Salary", "Investment", "Gift", "Other")
+    }
+    val displayedDate = remember(dateMillis) {
+        Instant.fromEpochMilliseconds(dateMillis).toLocalDateTime(TimeZone.currentSystemDefault()).date.toString()
+    }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Add Savings Transaction") },
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        title = { Text(if (initialTransaction == null) "Add transaction" else "Edit transaction") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TransactionType.entries.forEach { transType ->
-                        FilterChip(selected = type == transType, onClick = { type = transType }, label = { Text(transType.name) })
-                    }
+            Column(
+                modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    SegmentedButton(
+                        selected = type == TransactionType.EXPENSE,
+                        onClick = { type = TransactionType.EXPENSE; category = "Food" },
+                        shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                    ) { Text("Expense") }
+                    SegmentedButton(
+                        selected = type == TransactionType.INCOME,
+                        onClick = { type = TransactionType.INCOME; category = "Salary" },
+                        shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                    ) { Text("Income") }
                 }
                 OutlinedTextField(
                     value = amountText,
-                    onValueChange = { amountText = it.filter { c -> c.isDigit() } },
-                    label = { Text("Amount ($currency)") },
+                    onValueChange = { if (it.all(Char::isDigit)) amountText = it },
+                    label = { Text("Amount") },
                     modifier = Modifier.fillMaxWidth(),
-                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-                    visualTransformation = CurrencyVisualTransformation()
+                    prefix = { Text("$currency ") },
+                    visualTransformation = CurrencyVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Next
+                    ),
+                    singleLine = true
                 )
-                OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Note (Optional)") }, modifier = Modifier.fillMaxWidth())
+                Text("Category", style = MaterialTheme.typography.labelMedium)
+                androidx.compose.foundation.lazy.LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(categories.size) { index ->
+                        val option = categories[index]
+                        FilterChip(
+                            selected = category == option,
+                            onClick = { category = option },
+                            label = { Text(option) }
+                        )
+                    }
+                }
+                OutlinedButton(onClick = { showDatePicker = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Date · $displayedDate")
+                }
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text("Note (optional)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                    ),
+                    singleLine = true
+                )
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    val amount = parseNumericInput(amountText)
-                    if (amount != null && amount > 0) {
-                        onConfirm(amount, type, note)
-                    }
-                }
-            ) { Text("Add") }
+                    val amount = amountText.toLongOrNull()
+                    if (amount != null && amount > 0L) onConfirm(amount, type, note.trim(), category, dateMillis)
+                },
+                enabled = !isSaving && (amountText.toLongOrNull() ?: 0L) > 0L
+            ) {
+                if (isSaving) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                else Text(if (initialTransaction == null) "Save" else "Update")
+            }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") }
+        }
     )
+
+    if (showDatePicker) {
+        val pickerState = rememberDatePickerState(initialSelectedDateMillis = dateMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    pickerState.selectedDateMillis?.let { dateMillis = it }
+                    showDatePicker = false
+                }) { Text("Save") }
+            },
+            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("Cancel") } }
+        ) { DatePicker(state = pickerState) }
+    }
 }
 
 

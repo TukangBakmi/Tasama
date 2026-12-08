@@ -46,7 +46,7 @@ val appModule = module {
     }
 
     single<SavingsRepository> {
-        FirebaseSavingsRepository(get(), get())
+        FirebaseSavingsRepository(get(), get(), get(), get())
     }
 
     single<ActivityRepository> {
@@ -75,9 +75,9 @@ val appModule = module {
         FirebaseAIChatRepository(get())
     }
 
-    viewModel { DashboardViewModel(get(), get(), get(), get(), get()) }
+    viewModel { DashboardViewModel(get(), get(), get(), get()) }
     viewModel { TransactionViewModel(get()) }
-    viewModel { AIViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { AIViewModel(get(), get(), get(), get(), get()) }
     viewModel { SavingsViewModel(get(), get(), get(), get()) }
     viewModel { ChatViewModel(get(), get(), get(), get(), get()) }
     viewModel { ChatListViewModel(get(), get(), get(), get(), get()) }

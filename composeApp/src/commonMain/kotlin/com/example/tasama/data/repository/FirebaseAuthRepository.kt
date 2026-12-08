@@ -1,5 +1,6 @@
 package com.example.tasama.data.repository
 
+import com.example.tasama.domain.model.PublicUser
 import com.example.tasama.domain.model.User
 import com.example.tasama.domain.repository.*
 import dev.gitlive.firebase.Firebase
@@ -43,6 +44,9 @@ class FirebaseAuthRepository(
             auth.authStateChanged.collect { user ->
                 println("DEBUG: [AUTH] AuthState changed: ${user?.uid}")
                 _userId.value = user?.uid
+                if (user != null && !user.isAnonymous) {
+                    runCatching { ensurePublicProfile(user.uid) }
+                }
                 if (!_isInitialized.value) {
                     _isInitialized.value = true
                 }
@@ -76,6 +80,7 @@ class FirebaseAuthRepository(
                 name = name
             )
             firestore.collection("users").document(user.uid).set(userData)
+            ensurePublicProfile(user.uid)
         }
     }
 
@@ -85,6 +90,7 @@ class FirebaseAuthRepository(
 
     override suspend fun signIn(email: String, password: String) {
         auth.signInWithEmailAndPassword(email, password)
+        getCurrentUserId()?.let { ensurePublicProfile(it) }
     }
 
     override suspend fun signInWithGoogle(idToken: String) {
@@ -106,6 +112,7 @@ class FirebaseAuthRepository(
                     )
                     firestore.collection("users").document(user.uid).set(userData)
                 }
+                ensurePublicProfile(user.uid)
             }
         } catch (e: Exception) {
             println("[GOOGLE] Firebase signInWithCredential failed: ${e.message}")
@@ -170,26 +177,17 @@ class FirebaseAuthRepository(
         auth.sendPasswordResetEmail(email)
     }
 
-    override suspend fun getUserName(uid: String): String? {
-        return try {
-            firestore.collection("users").document(uid).get().data<User>().name
-        } catch (_: Exception) {
-            null
-        }
-    }
+    override suspend fun getUserName(uid: String): String? = getUser(uid)?.name
 
     override suspend fun getUserShortId(uid: String): String? {
         return try {
-            val user = firestore.collection("users").document(uid).get().data<User>()
-            user.shortId.ifEmpty {
-                val newShortId = generateShortId()
-                firestore.collection("users")
-                    .document(uid)
-                    .updateFields {
-                        "shortId" to newShortId
-                    }
-                newShortId
-            }
+            val user = getUser(uid) ?: return null
+            if (user.shortId.isNotBlank()) return user.shortId
+            if (uid != getCurrentUserId()) return null
+            val newShortId = generateShortId()
+            firestore.collection("users").document(uid).updateFields { "shortId" to newShortId }
+            ensurePublicProfile(uid)
+            newShortId
         } catch (_: Exception) {
             null
         }
@@ -197,10 +195,10 @@ class FirebaseAuthRepository(
 
     override suspend fun getUserIdFromShortId(shortId: String): String? {
         return try {
-            val query = firestore.collection("users")
+            val query = firestore.collection("users_public")
                 .where { "shortId" equalTo shortId }
                 .get()
-            query.documents.firstOrNull()?.data<User>()?.id
+            query.documents.firstOrNull()?.data<PublicUser>()?.id
         } catch (_: Exception) {
             null
         }
@@ -208,10 +206,10 @@ class FirebaseAuthRepository(
 
     override suspend fun getUserIdByName(name: String): String? {
         return try {
-            val query = firestore.collection("users")
+            val query = firestore.collection("users_public")
                 .where { "name" equalTo name }
                 .get()
-            query.documents.firstOrNull()?.data<User>()?.id
+            query.documents.firstOrNull()?.data<PublicUser>()?.id
         } catch (_: Exception) {
             null
         }
@@ -235,28 +233,54 @@ class FirebaseAuthRepository(
 
     override suspend fun getUser(uid: String): User? {
         return try {
-            firestore.collection("users").document(uid).get().data<User>()
+            if (uid == getCurrentUserId()) {
+                firestore.collection("users").document(uid).get().data<User>()
+            } else {
+                firestore.collection("users_public").document(uid).get().data<PublicUser>().toUser()
+            }
         } catch (_: Exception) {
             null
         }
     }
 
     override fun getUserFlow(uid: String): Flow<User?> {
-        return firestore.collection("users").document(uid).snapshots.map { snapshot ->
-            try {
-                snapshot.data<User>()
-            } catch (_: Exception) {
-                null
+        val profileFlow = if (uid == getCurrentUserId()) {
+            firestore.collection("users").document(uid).snapshots.map { snapshot ->
+                runCatching { snapshot.data<User>() }.getOrNull()
             }
-        }.catch { e ->
+        } else {
+            firestore.collection("users_public").document(uid).snapshots.map { snapshot ->
+                runCatching { snapshot.data<PublicUser>().toUser() }.getOrNull()
+            }
+        }
+        return profileFlow.catch { e ->
             if (e.message?.contains("permission", ignoreCase = true) == true) {
-                println("DEBUG: [AUTH] getUserFlow: Permission denied for $uid (expected during logout)")
+                println("DEBUG: [AUTH] getUserFlow: Permission denied for $uid")
             } else {
                 println("ERROR: [AUTH] getUserFlow error for $uid: ${e.message}")
             }
             emit(null)
         }
     }
+
+    private suspend fun ensurePublicProfile(uid: String) {
+        val user = firestore.collection("users").document(uid).get().data<User>()
+        firestore.collection("users_public").document(uid).set(
+            PublicUser(
+                id = user.id,
+                shortId = user.shortId,
+                name = user.name,
+                avatarUrl = user.avatarUrl
+            )
+        )
+    }
+
+    private fun PublicUser.toUser() = User(
+        id = id,
+        shortId = shortId,
+        name = name,
+        avatarUrl = avatarUrl
+    )
 
     override suspend fun uploadProfilePicture(uid: String, bytes: ByteArray): String {
         try {
@@ -290,6 +314,7 @@ class FirebaseAuthRepository(
                 .updateFields {
                     "avatarUrl" to url
                 }
+            ensurePublicProfile(uid)
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -302,6 +327,7 @@ class FirebaseAuthRepository(
                 .updateFields {
                     "name" to name
                 }
+            ensurePublicProfile(uid)
         } catch (e: Exception) {
             e.printStackTrace()
         }

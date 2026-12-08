@@ -13,7 +13,6 @@ import com.example.tasama.domain.repository.ActivityRepository
 import com.example.tasama.domain.repository.AuthRepository
 import com.example.tasama.domain.repository.SavingsRepository
 import com.example.tasama.domain.repository.SettingsRepository
-import com.example.tasama.domain.repository.TransactionRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -38,7 +37,6 @@ import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Instant
 
 class DashboardViewModel(
-    private val repository: TransactionRepository,
     private val authRepository: AuthRepository,
     private val savingsRepository: SavingsRepository,
     private val activityRepository: ActivityRepository,
@@ -76,7 +74,6 @@ class DashboardViewModel(
             _uiState.update { it.copy(isLoading = true) }
             
             // Separate flows to reduce massive combine re-execution frequency
-            val transactionsFlow = repository.getTransactionsFlow().distinctUntilChanged()
             val spacesFlow = savingsRepository.getSavingsSpaces().distinctUntilChanged()
             val invitationsFlow = savingsRepository.getMyInvitations().distinctUntilChanged()
             val savingsTransactionsFlow = savingsRepository.getGlobalTransactions().distinctUntilChanged()
@@ -84,21 +81,19 @@ class DashboardViewModel(
             val unifiedActivitiesFlow = activityRepository.getActivities(ActivityCategory.SAVINGS).distinctUntilChanged()
 
             combine(
-                transactionsFlow,
                 spacesFlow,
                 invitationsFlow,
                 savingsTransactionsFlow,
                 settingsFlow,
                 unifiedActivitiesFlow
             ) { args: Array<Any?> ->
-                val transactions = args[0] as List<Transaction>
-                val spaces = args[1] as List<SavingsSpace>
-                val invitations = args[2] as List<SavingsInvitation>
-                val savingsTransactions = args[3] as List<SavingsTransaction>
-                val settings = args[4] as com.example.tasama.domain.model.AppSettings
-                val unifiedSavingsActivities = args[5] as List<com.example.tasama.domain.model.Activity>
+                val spaces = args[0] as List<SavingsSpace>
+                val invitations = args[1] as List<SavingsInvitation>
+                val savingsTransactions = args[2] as List<SavingsTransaction>
+                val settings = args[3] as com.example.tasama.domain.model.AppSettings
+                val unifiedSavingsActivities = args[4] as List<com.example.tasama.domain.model.Activity>
 
-                DataSnapshot(transactions, spaces, invitations, savingsTransactions, settings, unifiedSavingsActivities)
+                DataSnapshot(spaces, invitations, savingsTransactions, settings, unifiedSavingsActivities)
             }
             .flowOn(Dispatchers.Default)
             .collect { snapshot ->
@@ -109,7 +104,6 @@ class DashboardViewModel(
     }
 
     private data class DataSnapshot(
-        val transactions: List<Transaction>,
         val spaces: List<SavingsSpace>,
         val invitations: List<SavingsInvitation>,
         val savingsTransactions: List<SavingsTransaction>,
@@ -122,19 +116,10 @@ class DashboardViewModel(
         val currentPeriod = _uiState.value.selectedPeriod
 
         withContext(Dispatchers.Default) {
-            // Personal transactions drive the overview; a selected space shows its own activity.
+            // Home defaults to the protected personal space; selecting a space scopes the chart to it.
+            val defaultSpaceId = snapshot.spaces.firstOrNull { it.isDefault }?.id
             val selectedTransactions = if (currentSpaceId == null) {
-                snapshot.transactions.map { transaction ->
-                    SavingsTransaction(
-                        id = transaction.id,
-                        userId = transaction.userId,
-                        amount = transaction.amount,
-                        currency = snapshot.settings.currency,
-                        type = transaction.type,
-                        note = transaction.note,
-                        timestamp = transaction.createdAt
-                    )
-                }
+                snapshot.savingsTransactions.filter { it.spaceId == defaultSpaceId }
             } else {
                 snapshot.savingsTransactions.filter { it.spaceId == currentSpaceId }
             }
@@ -144,7 +129,9 @@ class DashboardViewModel(
             val income = periodFiltered.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
             val expense = periodFiltered.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amount }
 
-            val totalSavingsBalance = snapshot.spaces.sumOf { it.balance }
+            val totalSavingsBalance = snapshot.spaces
+                .filter { it.currency == snapshot.settings.currency }
+                .sumOf { it.balance }
             val pendingInvitations = snapshot.invitations.filter { it.status == InvitationStatus.PENDING }
 
             val currentUid = authRepository.getCurrentUserId()
@@ -301,7 +288,22 @@ class DashboardViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isSavingTransaction = true, error = null) }
             try {
-                repository.addTransaction(transaction)
+                val defaultSpace = savingsRepository.ensureDefaultPersonalSavings()
+                savingsRepository.addTransaction(
+                    defaultSpace.id,
+                    SavingsTransaction(
+                        id = "manual_${transaction.createdAt}_${kotlin.random.Random.nextLong()}",
+                        spaceId = defaultSpace.id,
+                        userId = authRepository.getCurrentUserId() ?: return@launch,
+                        userName = authRepository.getUserName(authRepository.getCurrentUserId() ?: "") ?: "You",
+                        amount = transaction.amount,
+                        currency = defaultSpace.currency,
+                        type = transaction.type,
+                        note = transaction.note,
+                        category = transaction.category,
+                        timestamp = transaction.createdAt
+                    )
+                )
                 onSaved()
             } catch (e: Exception) {
                 _uiState.update { it.copy(error = e.message ?: "Failed to add transaction") }

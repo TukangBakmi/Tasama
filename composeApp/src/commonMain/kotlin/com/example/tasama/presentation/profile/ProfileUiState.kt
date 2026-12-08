@@ -1,6 +1,7 @@
 package com.example.tasama.presentation.profile
 
 import com.example.tasama.domain.model.AppTheme
+import com.example.tasama.domain.model.SavingsSpace
 
 data class ProfileUiState(
     val userName: String = "",
@@ -14,5 +15,8 @@ data class ProfileUiState(
     val isLoading: Boolean = false,
     val isUpdating: Boolean = false,
     val error: String? = null,
-    val isGuest: Boolean = false
+    val isGuest: Boolean = false,
+    val savingsSpaces: List<SavingsSpace> = emptyList(),
+    val bankNotificationImportEnabled: Boolean = false,
+    val bankNotificationSavingsSpaceId: String? = null
 )

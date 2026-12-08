@@ -23,7 +23,9 @@ fun App(
     navigateToTab: String? = null,
     onChannelNavigated: () -> Unit = {},
     onTabNavigated: () -> Unit = {},
-    onGoogleSignInClick: () -> Unit = {}
+    onGoogleSignInClick: () -> Unit = {},
+    notificationListenerAccessGranted: Boolean = false,
+    onOpenNotificationListenerSettings: () -> Unit = {}
 ) {
     setSingletonImageLoaderFactory { context ->
         ImageLoader.Builder(context)
@@ -58,7 +60,9 @@ fun App(
             navigateToTab = navigateToTab,
             onChannelNavigated = onChannelNavigated,
             onTabNavigated = onTabNavigated,
-            onGoogleSignInClick = onGoogleSignInClick
+            onGoogleSignInClick = onGoogleSignInClick,
+            notificationListenerAccessGranted = notificationListenerAccessGranted,
+            onOpenNotificationListenerSettings = onOpenNotificationListenerSettings
         )
     }
 }

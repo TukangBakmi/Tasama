@@ -37,6 +37,10 @@ data class SavingsSpace(
     val balance: Long = 0,
     val currency: String = "IDR",
     val isArchived: Boolean = false,
+    val isDefault: Boolean = false,
+    val legacyTransactionsMigrated: Boolean = false,
+    val lastTransactionId: String = "",
+    val lastInvitationId: String = "",
     val createdAt: Long = 0,
     val updatedAt: Long = 0
 )
@@ -51,6 +55,8 @@ data class SavingsTransaction(
     val currency: String = "IDR",
     val type: TransactionType = TransactionType.INCOME,
     val note: String = "",
+    val category: String = "Other",
+    val sourcePackage: String? = null,
     val timestamp: Long = 0
 )
 

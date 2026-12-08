@@ -4,6 +4,14 @@ import kotlinx.serialization.Serializable
 import com.example.tasama.util.FlexibleLongSerializer
 
 @Serializable
+data class PublicUser(
+    val id: String = "",
+    val shortId: String = "",
+    val name: String = "",
+    val avatarUrl: String? = null
+)
+
+@Serializable
 data class User(
     val id: String = "",
     val shortId: String = "",

@@ -5,7 +5,9 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.content.Intent
+import android.content.ComponentName
 import android.os.Build
+import android.provider.Settings
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -56,6 +58,7 @@ class MainActivity : AppCompatActivity() {
 
     private var initialChannelId by mutableStateOf<String?>(null)
     private var navigateToTab by mutableStateOf<String?>(null)
+    private var notificationListenerAccessGranted by mutableStateOf(false)
 
     private val lifecycleObserver = LifecycleEventObserver { _, event ->
         when (event) {
@@ -91,6 +94,7 @@ class MainActivity : AppCompatActivity() {
         android.util.Log.d("TasamaTheme", "MainActivity.onCreate - UI Mode: $uiMode (Night: ${android.content.res.Configuration.UI_MODE_NIGHT_YES}, Light: ${android.content.res.Configuration.UI_MODE_NIGHT_NO})")
 
         super.onCreate(savedInstanceState)
+        refreshNotificationListenerAccess()
         com.example.tasama.util.initPlatformUtils(this)
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -136,6 +140,10 @@ class MainActivity : AppCompatActivity() {
                 navigateToTab = navigateToTab,
                 onChannelNavigated = { initialChannelId = null },
                 onTabNavigated = { navigateToTab = null },
+                notificationListenerAccessGranted = notificationListenerAccessGranted,
+                onOpenNotificationListenerSettings = {
+                    startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+                },
                 onGoogleSignInClick = {
                     println("[GOOGLE] MainActivity onGoogleSignInClick triggered. VM: ${loginViewModel.hashCode()}")
                     if (loginViewModel.uiState.value.isGoogleLoading) {
@@ -178,6 +186,18 @@ class MainActivity : AppCompatActivity() {
                 }
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshNotificationListenerAccess()
+    }
+
+    private fun refreshNotificationListenerAccess() {
+        val component = ComponentName(this, com.example.tasama.service.BankNotificationListenerService::class.java)
+            .flattenToString()
+        val enabledListeners = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty()
+        notificationListenerAccessGranted = enabledListeners.split(':').any { it.equals(component, ignoreCase = true) }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {

@@ -61,7 +61,9 @@ import tasama.composeapp.generated.resources.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ProfileScreen(
-    viewModel: ProfileViewModel = koinViewModel()
+    viewModel: ProfileViewModel = koinViewModel(),
+    notificationListenerAccessGranted: Boolean = false,
+    onOpenNotificationListenerSettings: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val snackbarHostState = com.example.tasama.presentation.main.LocalSnackbarHostState.current
@@ -107,6 +109,16 @@ fun ProfileScreen(
             var showEditNameDialog by remember { mutableStateOf(false) }
             var showAvatarSelectionDialog by remember { mutableStateOf(false) }
             var showLogoutConfirmDialog by remember { mutableStateOf(false) }
+            var showBankImportDisclosure by remember { mutableStateOf(false) }
+            var showBankSpacePicker by remember { mutableStateOf(false) }
+            var waitingForNotificationAccess by remember { mutableStateOf(false) }
+
+            LaunchedEffect(notificationListenerAccessGranted, waitingForNotificationAccess) {
+                if (notificationListenerAccessGranted && waitingForNotificationAccess) {
+                    viewModel.updateBankNotificationImport(true)
+                    waitingForNotificationAccess = false
+                }
+            }
 
             ProfileContent(
                 uiState = uiState,
@@ -121,6 +133,15 @@ fun ProfileScreen(
                 onEditAvatar = { showAvatarSelectionDialog = true },
                 onThemeClick = { showThemeDialog = true },
                 onCurrencyClick = { showCurrencyDialog = true },
+                onBankImportToggle = { enabled ->
+                    if (!enabled) {
+                        viewModel.updateBankNotificationImport(false)
+                    } else {
+                        showBankImportDisclosure = true
+                    }
+                },
+                onBankSpaceClick = { showBankSpacePicker = true },
+                notificationListenerAccessGranted = notificationListenerAccessGranted,
                 modifier = Modifier.padding(padding)
             )
 
@@ -176,6 +197,51 @@ fun ProfileScreen(
                         }
                     }
                 )
+            }
+
+            if (showBankImportDisclosure) {
+                AlertDialog(
+                    onDismissRequest = { showBankImportDisclosure = false },
+                    title = { Text("Bank notification access") },
+                    text = {
+                        Text("Tasama reads notifications from BCA mobile and blu on this device to identify successful income and expenses. It saves only the parsed amount, date, type and category to your selected savings space; notification text is not stored. Android requires notification access for this feature.")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            showBankImportDisclosure = false
+                            if (notificationListenerAccessGranted) {
+                                viewModel.updateBankNotificationImport(true)
+                            } else {
+                                waitingForNotificationAccess = true
+                                onOpenNotificationListenerSettings()
+                            }
+                        }) { Text("Open Android settings") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showBankImportDisclosure = false }) { Text("Cancel") }
+                    }
+                )
+            }
+
+            if (showBankSpacePicker) {
+                val spaces = uiState.savingsSpaces.filter { it.currency == "IDR" }
+                val selectedId = uiState.bankNotificationSavingsSpaceId
+                    ?: spaces.firstOrNull { it.isDefault }?.id
+                    ?: spaces.firstOrNull()?.id
+                if (spaces.isNotEmpty()) {
+                    SettingsSelectionDialog(
+                        title = "Save bank transactions to",
+                        options = spaces.map { it.name },
+                        selectedIndex = spaces.indexOfFirst { it.id == selectedId }.coerceAtLeast(0),
+                        onDismiss = { showBankSpacePicker = false },
+                        onSelect = { index ->
+                            spaces.getOrNull(index)?.let { viewModel.updateBankNotificationSavingsSpaceId(it.id) }
+                            showBankSpacePicker = false
+                        }
+                    )
+                } else {
+                    LaunchedEffect(Unit) { showBankSpacePicker = false }
+                }
             }
 
             if (showThemeDialog) {
@@ -564,6 +630,9 @@ fun ProfileContent(
     onEditAvatar: () -> Unit,
     onThemeClick: () -> Unit,
     onCurrencyClick: () -> Unit,
+    onBankImportToggle: (Boolean) -> Unit = {},
+    onBankSpaceClick: () -> Unit = {},
+    notificationListenerAccessGranted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     LazyColumn(
@@ -626,6 +695,56 @@ fun ProfileContent(
                 subtitle = uiState.currency,
                 onClick = onCurrencyClick
             )
+        }
+        item {
+            ListItem(
+                headlineContent = { Text("Bank notification import") },
+                supportingContent = {
+                    Text(
+                        when {
+                            uiState.savingsSpaces.none { it.currency == "IDR" } ->
+                                "Create an IDR savings space to enable bank imports"
+                            notificationListenerAccessGranted ->
+                                "BCA mobile and blu transaction alerts"
+                            else ->
+                                "Allow Android notification access to import transactions"
+                        }
+                    )
+                },
+                leadingContent = { Icon(Icons.Default.NotificationsActive, contentDescription = null) },
+                trailingContent = {
+                    Switch(
+                        checked = uiState.bankNotificationImportEnabled,
+                        onCheckedChange = onBankImportToggle,
+                        enabled = uiState.savingsSpaces.any { it.currency == "IDR" }
+                    )
+                },
+                modifier = Modifier.clip(RoundedCornerShape(16.dp))
+            )
+        }
+        if (uiState.savingsSpaces.any { it.currency == "IDR" }) {
+            val idrSpaces = uiState.savingsSpaces.filter { it.currency == "IDR" }
+            val selectedSpace = idrSpaces.firstOrNull {
+                it.id == uiState.bankNotificationSavingsSpaceId
+            } ?: idrSpaces.firstOrNull { it.isDefault } ?: idrSpaces.firstOrNull()
+            item {
+                ProfileMenuItem(
+                    icon = Icons.Default.Savings,
+                    title = "Save imported transactions to",
+                    subtitle = selectedSpace?.name ?: "Choose a savings space",
+                    onClick = onBankSpaceClick
+                )
+            }
+        }
+        if (!notificationListenerAccessGranted && uiState.savingsSpaces.any { it.currency == "IDR" }) {
+            item {
+                ProfileMenuItem(
+                    icon = Icons.Default.Settings,
+                    title = "Notification access",
+                    subtitle = "Required for bank imports",
+                    onClick = { onBankImportToggle(true) }
+                )
+            }
         }
         item {
             ProfileMenuItem(

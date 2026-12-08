@@ -3,9 +3,10 @@ package com.example.tasama.presentation.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.tasama.domain.model.AppTheme
+import com.example.tasama.domain.model.Transaction
 import com.example.tasama.domain.repository.AuthRepository
 import com.example.tasama.domain.repository.SettingsRepository
-import com.example.tasama.domain.repository.TransactionRepository
+import com.example.tasama.domain.repository.SavingsRepository
 import com.example.tasama.domain.service.ExportService
 import com.example.tasama.domain.service.FileService
 import kotlinx.coroutines.flow.*
@@ -14,7 +15,7 @@ import kotlinx.coroutines.launch
 
 class ProfileViewModel(
     private val authRepository: AuthRepository,
-    private val transactionRepository: TransactionRepository,
+    private val savingsRepository: SavingsRepository,
     private val settingsRepository: SettingsRepository,
     private val exportService: ExportService,
     private val fileService: FileService
@@ -25,6 +26,7 @@ class ProfileViewModel(
     init {
         observeUser()
         observeSettings()
+        observeSavingsSpaces()
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
@@ -63,12 +65,22 @@ class ProfileViewModel(
         }
     }
 
+    private fun observeSavingsSpaces() {
+        viewModelScope.launch {
+            savingsRepository.getSavingsSpaces().collect { spaces ->
+                _uiState.update { it.copy(savingsSpaces = spaces) }
+            }
+        }
+    }
+
     private fun observeSettings() {
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
                 _uiState.update { it.copy(
                     theme = settings.theme,
-                    currency = settings.currency
+                    currency = settings.currency,
+                    bankNotificationImportEnabled = settings.bankNotificationImportEnabled,
+                    bankNotificationSavingsSpaceId = settings.bankNotificationSavingsSpaceId
                 ) }
             }
         }
@@ -130,7 +142,9 @@ class ProfileViewModel(
     fun exportToExcel(onFeedback: (TransientFeedback) -> Unit) {
         viewModelScope.launch {
             _uiState.update { it.copy(isExporting = true) }
-            val transactions = transactionRepository.getTransactions()
+            val transactions = savingsRepository.getGlobalTransactions().first().map { tx ->
+                Transaction(tx.id, tx.userId, tx.amount, tx.type, tx.category, tx.note, tx.timestamp)
+            }
             val bytes = exportService.exportToExcel(transactions)
             
             fileService.saveAndShareFile(
@@ -148,7 +162,9 @@ class ProfileViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isExporting = true) }
             try {
-                val transactions = transactionRepository.getTransactions()
+                val transactions = savingsRepository.getGlobalTransactions().first().map { tx ->
+                    Transaction(tx.id, tx.userId, tx.amount, tx.type, tx.category, tx.note, tx.timestamp)
+                }
                 val bytes = exportService.exportToPdf(transactions)
                 
                 fileService.saveAndShareFile(
@@ -183,6 +199,29 @@ class ProfileViewModel(
     fun updateCurrency(currency: String) {
         viewModelScope.launch {
             settingsRepository.updateCurrency(currency)
+        }
+    }
+
+    fun updateBankNotificationImport(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled) {
+                val idrSpaces = _uiState.value.savingsSpaces.filter { it.currency == "IDR" }
+                val selectedSpace = idrSpaces.firstOrNull {
+                    it.id == _uiState.value.bankNotificationSavingsSpaceId
+                } ?: idrSpaces.firstOrNull { it.isDefault }
+                    ?: idrSpaces.firstOrNull()
+                    ?: return@launch
+                if (selectedSpace.id != _uiState.value.bankNotificationSavingsSpaceId) {
+                    settingsRepository.updateBankNotificationSavingsSpaceId(selectedSpace.id)
+                }
+            }
+            settingsRepository.updateBankNotificationImport(enabled)
+        }
+    }
+
+    fun updateBankNotificationSavingsSpaceId(spaceId: String) {
+        viewModelScope.launch {
+            settingsRepository.updateBankNotificationSavingsSpaceId(spaceId)
         }
     }
 }

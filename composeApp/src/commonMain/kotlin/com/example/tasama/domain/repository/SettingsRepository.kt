@@ -9,6 +9,8 @@ interface SettingsRepository {
     suspend fun updateTheme(theme: AppTheme)
     suspend fun updateCurrency(currency: String)
     suspend fun updateNotifications(enabled: Boolean)
+    suspend fun updateBankNotificationImport(enabled: Boolean)
+    suspend fun updateBankNotificationSavingsSpaceId(spaceId: String?)
 
     suspend fun updateWeatherWidgetEnabled(enabled: Boolean)
     suspend fun updateDashboardEnabled(enabled: Boolean)

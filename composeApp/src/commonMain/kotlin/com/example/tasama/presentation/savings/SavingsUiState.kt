@@ -8,6 +8,7 @@ data class SavingsUiState(
     val showAddSpaceDialog: Boolean = false,
     val showInviteMemberDialog: Boolean = false,
     val showAddTransactionDialog: Boolean = false,
+    val isSavingTransaction: Boolean = false,
     val showSpaceDetails: Boolean = false,
     val selectedSpaceId: String? = null,
     val transactions: List<SavingsTransaction> = emptyList(),

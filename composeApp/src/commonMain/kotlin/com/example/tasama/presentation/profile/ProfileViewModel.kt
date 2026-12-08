@@ -3,6 +3,7 @@ package com.example.tasama.presentation.profile
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.tasama.domain.model.AppTheme
+import com.example.tasama.domain.model.BankNotificationSource
 import com.example.tasama.domain.model.Transaction
 import com.example.tasama.domain.repository.AuthRepository
 import com.example.tasama.domain.repository.SettingsRepository
@@ -81,7 +82,13 @@ class ProfileViewModel(
                     currency = settings.currency,
                     bankNotificationImportEnabled = settings.bankNotificationImportEnabled,
                     bankNotificationSavingsSpaceId = settings.bankNotificationSavingsSpaceId,
-                    bankNotificationSavingsSpaceIds = settings.bankNotificationSavingsSpaceIds
+                    bankNotificationSavingsSpaceIds = settings.bankNotificationSavingsSpaceIds,
+                    bankNotificationSourcesEnabled = BankNotificationSource.entries.associate { source ->
+                        source.id to (
+                            settings.bankNotificationImportEnabled &&
+                                (settings.bankNotificationSourcesEnabled[source.id] ?: true)
+                            )
+                    }
                 ) }
             }
         }
@@ -229,6 +236,23 @@ class ProfileViewModel(
     fun updateBankNotificationSavingsSpaceId(sourceId: String, spaceId: String) {
         viewModelScope.launch {
             settingsRepository.updateBankNotificationSavingsSpaceId(sourceId, spaceId)
+        }
+    }
+
+    fun updateBankNotificationSourceEnabled(sourceId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled) {
+                val idrSpaces = _uiState.value.savingsSpaces.filter { it.currency == "IDR" }
+                val fallbackSpace = idrSpaces.firstOrNull {
+                    it.id == _uiState.value.bankNotificationSavingsSpaceId
+                } ?: idrSpaces.firstOrNull { it.isDefault }
+                    ?: idrSpaces.firstOrNull()
+                    ?: return@launch
+                if (fallbackSpace.id != _uiState.value.bankNotificationSavingsSpaceId) {
+                    settingsRepository.updateBankNotificationSavingsSpaceId(fallbackSpace.id)
+                }
+            }
+            settingsRepository.updateBankNotificationSourceEnabled(sourceId, enabled)
         }
     }
 }

@@ -19,5 +19,6 @@ data class ProfileUiState(
     val savingsSpaces: List<SavingsSpace> = emptyList(),
     val bankNotificationImportEnabled: Boolean = false,
     val bankNotificationSavingsSpaceId: String? = null,
-    val bankNotificationSavingsSpaceIds: Map<String, String> = emptyMap()
+    val bankNotificationSavingsSpaceIds: Map<String, String> = emptyMap(),
+    val bankNotificationSourcesEnabled: Map<String, Boolean> = emptyMap()
 )

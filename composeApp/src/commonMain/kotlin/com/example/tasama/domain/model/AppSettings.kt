@@ -31,5 +31,6 @@ data class AppSettings(
     // Optional Android bank notification import
     val bankNotificationImportEnabled: Boolean = false,
     val bankNotificationSavingsSpaceId: String? = null,
-    val bankNotificationSavingsSpaceIds: Map<String, String> = emptyMap()
+    val bankNotificationSavingsSpaceIds: Map<String, String> = emptyMap(),
+    val bankNotificationSourcesEnabled: Map<String, Boolean> = emptyMap()
 )

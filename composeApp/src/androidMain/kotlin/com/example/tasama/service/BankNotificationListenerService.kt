@@ -89,7 +89,13 @@ class BankNotificationListenerService : NotificationListenerService() {
                 return@launch
             }
             if (!settings.bankNotificationImportEnabled) {
-                Log.d(TAG, "Skipped bank alert because import is switched off")
+                Log.d(TAG, "Skipped bank alert because imports are switched off")
+                return@launch
+            }
+
+            val sourceId = BANK_SOURCE_IDS[sbn.packageName] ?: return@launch
+            if (settings.bankNotificationSourcesEnabled[sourceId] == false) {
+                Log.d(TAG, "Skipped bank alert because this bank is disabled")
                 return@launch
             }
 
@@ -145,8 +151,7 @@ class BankNotificationListenerService : NotificationListenerService() {
                 return@launch
             }
 
-            val sourceId = BANK_SOURCE_IDS[sbn.packageName]
-            val targetId = sourceId?.let { settings.bankNotificationSavingsSpaceIds[it] }
+            val targetId = settings.bankNotificationSavingsSpaceIds[sourceId]
                 ?: settings.bankNotificationSavingsSpaceId
             if (targetId == null) {
                 notifyFailureForTransactions(

@@ -30,6 +30,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.tasama.domain.model.AppTheme
 import com.example.tasama.domain.model.BankNotificationSource
+import com.example.tasama.domain.model.SavingsSpace
 import com.example.tasama.domain.model.User
 import com.example.tasama.presentation.components.UserAvatar
 import org.jetbrains.compose.resources.painterResource
@@ -112,11 +113,19 @@ fun ProfileScreen(
             var showLogoutConfirmDialog by remember { mutableStateOf(false) }
             var showBankImportDisclosure by remember { mutableStateOf(false) }
             var bankSpaceSource by remember { mutableStateOf<BankNotificationSource?>(null) }
+            var pendingBankSource by remember { mutableStateOf<BankNotificationSource?>(null) }
             var waitingForNotificationAccess by remember { mutableStateOf(false) }
 
-            LaunchedEffect(notificationListenerAccessGranted, waitingForNotificationAccess) {
+            LaunchedEffect(
+                notificationListenerAccessGranted,
+                waitingForNotificationAccess,
+                pendingBankSource
+            ) {
                 if (notificationListenerAccessGranted && waitingForNotificationAccess) {
-                    viewModel.updateBankNotificationImport(true)
+                    pendingBankSource?.let {
+                        viewModel.updateBankNotificationSourceEnabled(it.id, true)
+                    }
+                    pendingBankSource = null
                     waitingForNotificationAccess = false
                 }
             }
@@ -134,14 +143,24 @@ fun ProfileScreen(
                 onEditAvatar = { showAvatarSelectionDialog = true },
                 onThemeClick = { showThemeDialog = true },
                 onCurrencyClick = { showCurrencyDialog = true },
-                onBankImportToggle = { enabled ->
+                onBankSourceToggle = { source, enabled ->
                     if (!enabled) {
-                        viewModel.updateBankNotificationImport(false)
+                        viewModel.updateBankNotificationSourceEnabled(source.id, false)
+                    } else if (
+                        notificationListenerAccessGranted &&
+                        uiState.bankNotificationImportEnabled
+                    ) {
+                        viewModel.updateBankNotificationSourceEnabled(source.id, true)
                     } else {
+                        pendingBankSource = source
                         showBankImportDisclosure = true
                     }
                 },
-                onBankSpaceClick = { source -> bankSpaceSource = source },
+                onBankDestinationClick = { source -> bankSpaceSource = source },
+                onRequestNotificationAccess = {
+                    pendingBankSource = null
+                    showBankImportDisclosure = true
+                },
                 notificationListenerAccessGranted = notificationListenerAccessGranted,
                 modifier = Modifier.padding(padding)
             )
@@ -202,26 +221,48 @@ fun ProfileScreen(
 
             if (showBankImportDisclosure) {
                 AlertDialog(
-                    onDismissRequest = { showBankImportDisclosure = false },
-                    title = { Text("Bank notification access") },
+                    onDismissRequest = {
+                        showBankImportDisclosure = false
+                        pendingBankSource = null
+                    },
+                    title = { Text("Enable bank imports") },
                     text = {
-                        Text("Tasama reads notifications from myBCA, BCA mobile, and blu to detect transfers. It saves only the parsed amount, date, type, category, and bank label to the IDR Savings space you assign to each bank; raw notification text is not stored. Android access and this import switch are both required. Allow Tasama notifications too to see whether each import succeeded or failed.")
+                        Text(
+                            "Tasama reads transaction alerts from the bank you enable and saves " +
+                                "the parsed details to that bank's selected IDR Savings space. " +
+                                "Notification text is not stored. Allow Tasama notifications to " +
+                                "see import results."
+                        )
                     },
                     confirmButton = {
                         TextButton(onClick = {
                             showBankImportDisclosure = false
                             if (notificationListenerAccessGranted) {
-                                viewModel.updateBankNotificationImport(true)
+                                pendingBankSource?.let {
+                                    viewModel.updateBankNotificationSourceEnabled(it.id, true)
+                                }
+                                pendingBankSource = null
                             } else {
                                 waitingForNotificationAccess = true
                                 onOpenNotificationListenerSettings()
                             }
                         }) {
-                            Text(if (notificationListenerAccessGranted) "Turn on import" else "Open Android settings")
+                            Text(
+                                if (notificationListenerAccessGranted) {
+                                    "Enable selected bank"
+                                } else {
+                                    "Open Android settings"
+                                }
+                            )
                         }
                     },
                     dismissButton = {
-                        TextButton(onClick = { showBankImportDisclosure = false }) { Text("Cancel") }
+                        TextButton(onClick = {
+                            showBankImportDisclosure = false
+                            pendingBankSource = null
+                        }) {
+                            Text("Cancel")
+                        }
                     }
                 )
             }
@@ -636,8 +677,9 @@ fun ProfileContent(
     onEditAvatar: () -> Unit,
     onThemeClick: () -> Unit,
     onCurrencyClick: () -> Unit,
-    onBankImportToggle: (Boolean) -> Unit = {},
-    onBankSpaceClick: (BankNotificationSource) -> Unit = {},
+    onBankSourceToggle: (BankNotificationSource, Boolean) -> Unit = { _, _ -> },
+    onBankDestinationClick: (BankNotificationSource) -> Unit = {},
+    onRequestNotificationAccess: () -> Unit = {},
     notificationListenerAccessGranted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -702,39 +744,104 @@ fun ProfileContent(
                 onClick = onCurrencyClick
             )
         }
-        item {
-            ListItem(
-                headlineContent = { Text("Bank notification import") },
-                supportingContent = {
-                    Text(
-                        when {
-                            uiState.savingsSpaces.none { it.currency == "IDR" } ->
-                                "Create an IDR savings space to enable bank imports"
-                            !notificationListenerAccessGranted ->
-                                "Grant Android access, then turn on imports here"
-                            !uiState.bankNotificationImportEnabled ->
-                                "Android access is allowed, but imports are off"
-                            else ->
-                                "On · myBCA, BCA mobile, and blu transaction alerts"
-                        }
-                    )
-                },
-                leadingContent = { Icon(Icons.Default.NotificationsActive, contentDescription = null) },
-                trailingContent = {
-                    Switch(
-                        checked = uiState.bankNotificationImportEnabled,
-                        onCheckedChange = onBankImportToggle,
-                        enabled = uiState.savingsSpaces.any { it.currency == "IDR" }
-                    )
-                },
-                modifier = Modifier.clip(RoundedCornerShape(16.dp))
-            )
+        val idrSpaces = uiState.savingsSpaces.filter { it.currency == "IDR" }
+        val enabledBankCount = BankNotificationSource.entries.count {
+            uiState.bankNotificationSourcesEnabled[it.id] == true
         }
-        if (uiState.savingsSpaces.any { it.currency == "IDR" }) {
-            val idrSpaces = uiState.savingsSpaces.filter { it.currency == "IDR" }
-            item {
-                SectionTitle("Savings destination by bank")
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(
+                            text = "Bank notifications",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Turn bank alerts into transactions automatically.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Sync,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = enabledBankCount.toString() + " of " +
+                                    BankNotificationSource.entries.size + " active",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = "Choose a bank and the Savings space that should receive its transactions.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+        }
+
+        if (idrSpaces.isEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Savings,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "Set up a Savings space",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Create an IDR Savings space before connecting a bank.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            if (!notificationListenerAccessGranted) {
+                item {
+                    NotificationAccessCard(onClick = onRequestNotificationAccess)
+                }
+            }
+
             BankNotificationSource.entries.forEach { source ->
                 val configuredSpaceId = uiState.bankNotificationSavingsSpaceIds[source.id]
                 val selectedId = configuredSpaceId ?: uiState.bankNotificationSavingsSpaceId
@@ -744,25 +851,22 @@ fun ProfileContent(
                     } else {
                         null
                     }
-                item {
-                    ProfileMenuItem(
-                        icon = Icons.Default.Savings,
-                        title = source.displayName,
-                        subtitle = selectedSpace?.name
-                            ?: if (configuredSpaceId != null) "Selected space unavailable" else "Choose a savings space",
-                        onClick = { onBankSpaceClick(source) }
+                val destinationName = selectedSpace?.name
+                    ?: if (configuredSpaceId != null) {
+                        "Selected space unavailable"
+                    } else {
+                        "Choose an IDR Savings space"
+                    }
+
+                item(key = "bank_import_" + source.id) {
+                    BankImportSourceCard(
+                        source = source,
+                        enabled = uiState.bankNotificationSourcesEnabled[source.id] == true,
+                        destinationName = destinationName,
+                        onEnabledChange = { enabled -> onBankSourceToggle(source, enabled) },
+                        onDestinationClick = { onBankDestinationClick(source) }
                     )
                 }
-            }
-        }
-        if (!notificationListenerAccessGranted && uiState.savingsSpaces.any { it.currency == "IDR" }) {
-            item {
-                ProfileMenuItem(
-                    icon = Icons.Default.Settings,
-                    title = "Notification access",
-                    subtitle = "Required for bank imports",
-                    onClick = { onBankImportToggle(true) }
-                )
             }
         }
         item {
@@ -772,6 +876,192 @@ fun ProfileContent(
                 titleColor = MaterialTheme.colorScheme.error,
                 onClick = onLogout
             )
+        }
+    }
+}
+
+@Composable
+private fun NotificationAccessCard(onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            colors.outlineVariant.copy(alpha = 0.55f)
+        ),
+        colors = CardDefaults.cardColors(
+            containerColor = colors.secondaryContainer.copy(alpha = 0.65f)
+        )
+    ) {
+        Row(
+            modifier = Modifier.padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(colors.surface.copy(alpha = 0.72f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.NotificationsActive,
+                    contentDescription = null,
+                    tint = colors.onSecondaryContainer
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Text(
+                    text = "Connect bank alerts",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSecondaryContainer
+                )
+                Text(
+                    text = "Allow notification access to start automatic imports.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSecondaryContainer
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            FilledTonalButton(onClick = onClick) {
+                Text("Set up")
+            }
+        }
+    }
+}
+
+@Composable
+private fun BankImportSourceCard(
+    source: BankNotificationSource,
+    enabled: Boolean,
+    destinationName: String,
+    onEnabledChange: (Boolean) -> Unit,
+    onDestinationClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val (mark, markBackground, markContent) = when (source) {
+        BankNotificationSource.MY_BCA ->
+            Triple("mB", colorScheme.primaryContainer, colorScheme.onPrimaryContainer)
+        BankNotificationSource.BCA_MOBILE ->
+            Triple("BCA", colorScheme.secondaryContainer, colorScheme.onSecondaryContainer)
+        BankNotificationSource.BLU ->
+            Triple("blu", colorScheme.tertiaryContainer, colorScheme.onTertiaryContainer)
+    }
+    val statusContainer = if (enabled) colorScheme.primaryContainer else colorScheme.surfaceVariant
+    val statusContent = if (enabled) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            colorScheme.outlineVariant.copy(alpha = if (enabled) 0.35f else 0.55f)
+        ),
+        colors = CardDefaults.cardColors(
+            containerColor = if (enabled) {
+                colorScheme.surface
+            } else {
+                colorScheme.surfaceVariant.copy(alpha = 0.22f)
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (enabled) 1.dp else 0.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(markBackground),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = mark,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = markContent
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = source.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (enabled) "Automatic import is on" else "Paused",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onEnabledChange
+                )
+            }
+
+            HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(colorScheme.surfaceVariant.copy(alpha = 0.38f))
+                    .clickable(onClick = onDestinationClick)
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(statusContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Savings,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = statusContent
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Savings destination",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = destinationName,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "Choose Savings space",
+                    tint = colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -1014,7 +1304,21 @@ fun ProfileMenuItem(
 fun ProfilePreview() {
     MaterialTheme {
         ProfileContent(
-            uiState = ProfileUiState(),
+            uiState = ProfileUiState(
+                userName = "Albert",
+                userEmail = "albert@example.com",
+                savingsSpaces = listOf(
+                    SavingsSpace(
+                        id = "personal",
+                        name = "Personal Savings",
+                        currency = "IDR",
+                        isDefault = true
+                    )
+                ),
+                bankNotificationSourcesEnabled = mapOf(
+                    BankNotificationSource.BCA_MOBILE.id to true
+                )
+            ),
             onExportExcel = {},
             onExportPdf = {},
             onLogout = {},
@@ -1022,7 +1326,8 @@ fun ProfilePreview() {
             onEditName = {},
             onEditAvatar = {},
             onThemeClick = {},
-            onCurrencyClick = {}
+            onCurrencyClick = {},
+            notificationListenerAccessGranted = true
         )
     }
 }

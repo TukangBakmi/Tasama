@@ -31,6 +31,8 @@ class DataStoreSettingsRepository(
         val BANK_NOTIFICATION_SAVINGS_SPACE_ID = stringPreferencesKey("bank_notification_savings_space_id")
         fun bankNotificationSavingsSpaceKey(sourceId: String) =
             stringPreferencesKey("bank_notification_savings_space_$sourceId")
+        fun bankNotificationSourceEnabledKey(sourceId: String) =
+            booleanPreferencesKey("bank_notification_source_enabled_$sourceId")
         val DEVICE_ID = stringPreferencesKey("device_id")
     }
 
@@ -51,6 +53,10 @@ class DataStoreSettingsRepository(
             bankNotificationSavingsSpaceId = preferences[PreferencesKeys.BANK_NOTIFICATION_SAVINGS_SPACE_ID],
             bankNotificationSavingsSpaceIds = BankNotificationSource.entries.mapNotNull { source ->
                 preferences[PreferencesKeys.bankNotificationSavingsSpaceKey(source.id)]
+                    ?.let { source.id to it }
+            }.toMap(),
+            bankNotificationSourcesEnabled = BankNotificationSource.entries.mapNotNull { source ->
+                preferences[PreferencesKeys.bankNotificationSourceEnabledKey(source.id)]
                     ?.let { source.id to it }
             }.toMap()
         )
@@ -91,6 +97,26 @@ class DataStoreSettingsRepository(
         dataStore.edit { preferences ->
             if (spaceId == null) preferences.remove(key)
             else preferences[key] = spaceId
+        }
+    }
+
+    override suspend fun updateBankNotificationSourceEnabled(sourceId: String, enabled: Boolean) {
+        if (BankNotificationSource.entries.none { it.id == sourceId }) return
+        dataStore.edit { preferences ->
+            val previousGlobalState =
+                preferences[PreferencesKeys.BANK_NOTIFICATION_IMPORT_ENABLED] ?: false
+            BankNotificationSource.entries.forEach { source ->
+                val sourceKey = PreferencesKeys.bankNotificationSourceEnabledKey(source.id)
+                if (preferences[sourceKey] == null) {
+                    preferences[sourceKey] = previousGlobalState
+                }
+            }
+
+            preferences[PreferencesKeys.bankNotificationSourceEnabledKey(sourceId)] = enabled
+            preferences[PreferencesKeys.BANK_NOTIFICATION_IMPORT_ENABLED] =
+                BankNotificationSource.entries.any { source ->
+                    preferences[PreferencesKeys.bankNotificationSourceEnabledKey(source.id)] == true
+                }
         }
     }
 

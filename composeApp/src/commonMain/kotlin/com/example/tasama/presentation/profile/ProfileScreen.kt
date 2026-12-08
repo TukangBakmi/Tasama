@@ -29,6 +29,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.input.KeyboardType
 import com.example.tasama.domain.model.AppTheme
+import com.example.tasama.domain.model.BankNotificationSource
 import com.example.tasama.domain.model.User
 import com.example.tasama.presentation.components.UserAvatar
 import org.jetbrains.compose.resources.painterResource
@@ -110,7 +111,7 @@ fun ProfileScreen(
             var showAvatarSelectionDialog by remember { mutableStateOf(false) }
             var showLogoutConfirmDialog by remember { mutableStateOf(false) }
             var showBankImportDisclosure by remember { mutableStateOf(false) }
-            var showBankSpacePicker by remember { mutableStateOf(false) }
+            var bankSpaceSource by remember { mutableStateOf<BankNotificationSource?>(null) }
             var waitingForNotificationAccess by remember { mutableStateOf(false) }
 
             LaunchedEffect(notificationListenerAccessGranted, waitingForNotificationAccess) {
@@ -140,7 +141,7 @@ fun ProfileScreen(
                         showBankImportDisclosure = true
                     }
                 },
-                onBankSpaceClick = { showBankSpacePicker = true },
+                onBankSpaceClick = { source -> bankSpaceSource = source },
                 notificationListenerAccessGranted = notificationListenerAccessGranted,
                 modifier = Modifier.padding(padding)
             )
@@ -204,7 +205,7 @@ fun ProfileScreen(
                     onDismissRequest = { showBankImportDisclosure = false },
                     title = { Text("Bank notification access") },
                     text = {
-                        Text("Tasama reads notifications from BCA mobile and blu on this device to identify successful income and expenses. It saves only the parsed amount, date, type and category to your selected savings space; notification text is not stored. Android requires notification access for this feature.")
+                        Text("Tasama reads notifications from myBCA, BCA mobile, and blu to detect transfers. It saves only the parsed amount, date, type, category, and bank label to the IDR Savings space you assign to each bank; raw notification text is not stored. Android access and this import switch are both required. Allow Tasama notifications too to see whether each import succeeded or failed.")
                     },
                     confirmButton = {
                         TextButton(onClick = {
@@ -215,7 +216,9 @@ fun ProfileScreen(
                                 waitingForNotificationAccess = true
                                 onOpenNotificationListenerSettings()
                             }
-                        }) { Text("Open Android settings") }
+                        }) {
+                            Text(if (notificationListenerAccessGranted) "Turn on import" else "Open Android settings")
+                        }
                     },
                     dismissButton = {
                         TextButton(onClick = { showBankImportDisclosure = false }) { Text("Cancel") }
@@ -223,24 +226,27 @@ fun ProfileScreen(
                 )
             }
 
-            if (showBankSpacePicker) {
+            bankSpaceSource?.let { source ->
                 val spaces = uiState.savingsSpaces.filter { it.currency == "IDR" }
-                val selectedId = uiState.bankNotificationSavingsSpaceId
+                val selectedId = uiState.bankNotificationSavingsSpaceIds[source.id]
+                    ?: uiState.bankNotificationSavingsSpaceId
                     ?: spaces.firstOrNull { it.isDefault }?.id
                     ?: spaces.firstOrNull()?.id
                 if (spaces.isNotEmpty()) {
                     SettingsSelectionDialog(
-                        title = "Save bank transactions to",
+                        title = "Save ${source.displayName} transactions to",
                         options = spaces.map { it.name },
-                        selectedIndex = spaces.indexOfFirst { it.id == selectedId }.coerceAtLeast(0),
-                        onDismiss = { showBankSpacePicker = false },
+                        selectedIndex = spaces.indexOfFirst { it.id == selectedId },
+                        onDismiss = { bankSpaceSource = null },
                         onSelect = { index ->
-                            spaces.getOrNull(index)?.let { viewModel.updateBankNotificationSavingsSpaceId(it.id) }
-                            showBankSpacePicker = false
+                            spaces.getOrNull(index)?.let {
+                                viewModel.updateBankNotificationSavingsSpaceId(source.id, it.id)
+                            }
+                            bankSpaceSource = null
                         }
                     )
                 } else {
-                    LaunchedEffect(Unit) { showBankSpacePicker = false }
+                    LaunchedEffect(source) { bankSpaceSource = null }
                 }
             }
 
@@ -631,7 +637,7 @@ fun ProfileContent(
     onThemeClick: () -> Unit,
     onCurrencyClick: () -> Unit,
     onBankImportToggle: (Boolean) -> Unit = {},
-    onBankSpaceClick: () -> Unit = {},
+    onBankSpaceClick: (BankNotificationSource) -> Unit = {},
     notificationListenerAccessGranted: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -704,10 +710,12 @@ fun ProfileContent(
                         when {
                             uiState.savingsSpaces.none { it.currency == "IDR" } ->
                                 "Create an IDR savings space to enable bank imports"
-                            notificationListenerAccessGranted ->
-                                "BCA mobile and blu transaction alerts"
+                            !notificationListenerAccessGranted ->
+                                "Grant Android access, then turn on imports here"
+                            !uiState.bankNotificationImportEnabled ->
+                                "Android access is allowed, but imports are off"
                             else ->
-                                "Allow Android notification access to import transactions"
+                                "On · myBCA, BCA mobile, and blu transaction alerts"
                         }
                     )
                 },
@@ -724,16 +732,27 @@ fun ProfileContent(
         }
         if (uiState.savingsSpaces.any { it.currency == "IDR" }) {
             val idrSpaces = uiState.savingsSpaces.filter { it.currency == "IDR" }
-            val selectedSpace = idrSpaces.firstOrNull {
-                it.id == uiState.bankNotificationSavingsSpaceId
-            } ?: idrSpaces.firstOrNull { it.isDefault } ?: idrSpaces.firstOrNull()
             item {
-                ProfileMenuItem(
-                    icon = Icons.Default.Savings,
-                    title = "Save imported transactions to",
-                    subtitle = selectedSpace?.name ?: "Choose a savings space",
-                    onClick = onBankSpaceClick
-                )
+                SectionTitle("Savings destination by bank")
+            }
+            BankNotificationSource.entries.forEach { source ->
+                val configuredSpaceId = uiState.bankNotificationSavingsSpaceIds[source.id]
+                val selectedId = configuredSpaceId ?: uiState.bankNotificationSavingsSpaceId
+                val selectedSpace = idrSpaces.firstOrNull { it.id == selectedId }
+                    ?: if (configuredSpaceId == null) {
+                        idrSpaces.firstOrNull { it.isDefault } ?: idrSpaces.firstOrNull()
+                    } else {
+                        null
+                    }
+                item {
+                    ProfileMenuItem(
+                        icon = Icons.Default.Savings,
+                        title = source.displayName,
+                        subtitle = selectedSpace?.name
+                            ?: if (configuredSpaceId != null) "Selected space unavailable" else "Choose a savings space",
+                        onClick = { onBankSpaceClick(source) }
+                    )
+                }
             }
         }
         if (!notificationListenerAccessGranted && uiState.savingsSpaces.any { it.currency == "IDR" }) {

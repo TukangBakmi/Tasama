@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
 import com.example.tasama.domain.model.AppSettings
 import com.example.tasama.domain.model.AppTheme
+import com.example.tasama.domain.model.BankNotificationSource
 import com.example.tasama.domain.repository.SettingsRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -28,6 +29,8 @@ class DataStoreSettingsRepository(
         val LAST_AI_SELECTED_SPACE_ID = stringPreferencesKey("last_ai_selected_space_id")
         val BANK_NOTIFICATION_IMPORT_ENABLED = booleanPreferencesKey("bank_notification_import_enabled")
         val BANK_NOTIFICATION_SAVINGS_SPACE_ID = stringPreferencesKey("bank_notification_savings_space_id")
+        fun bankNotificationSavingsSpaceKey(sourceId: String) =
+            stringPreferencesKey("bank_notification_savings_space_$sourceId")
         val DEVICE_ID = stringPreferencesKey("device_id")
     }
 
@@ -45,7 +48,11 @@ class DataStoreSettingsRepository(
             undoCreatedAt = preferences[PreferencesKeys.UNDO_CREATED_AT],
             lastAiSelectedSpaceId = preferences[PreferencesKeys.LAST_AI_SELECTED_SPACE_ID],
             bankNotificationImportEnabled = preferences[PreferencesKeys.BANK_NOTIFICATION_IMPORT_ENABLED] ?: false,
-            bankNotificationSavingsSpaceId = preferences[PreferencesKeys.BANK_NOTIFICATION_SAVINGS_SPACE_ID]
+            bankNotificationSavingsSpaceId = preferences[PreferencesKeys.BANK_NOTIFICATION_SAVINGS_SPACE_ID],
+            bankNotificationSavingsSpaceIds = BankNotificationSource.entries.mapNotNull { source ->
+                preferences[PreferencesKeys.bankNotificationSavingsSpaceKey(source.id)]
+                    ?.let { source.id to it }
+            }.toMap()
         )
     }
 
@@ -75,6 +82,15 @@ class DataStoreSettingsRepository(
         dataStore.edit { preferences ->
             if (spaceId == null) preferences.remove(PreferencesKeys.BANK_NOTIFICATION_SAVINGS_SPACE_ID)
             else preferences[PreferencesKeys.BANK_NOTIFICATION_SAVINGS_SPACE_ID] = spaceId
+        }
+    }
+
+    override suspend fun updateBankNotificationSavingsSpaceId(sourceId: String, spaceId: String?) {
+        if (BankNotificationSource.entries.none { it.id == sourceId }) return
+        val key = PreferencesKeys.bankNotificationSavingsSpaceKey(sourceId)
+        dataStore.edit { preferences ->
+            if (spaceId == null) preferences.remove(key)
+            else preferences[key] = spaceId
         }
     }
 

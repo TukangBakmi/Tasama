@@ -80,7 +80,8 @@ class ProfileViewModel(
                     theme = settings.theme,
                     currency = settings.currency,
                     bankNotificationImportEnabled = settings.bankNotificationImportEnabled,
-                    bankNotificationSavingsSpaceId = settings.bankNotificationSavingsSpaceId
+                    bankNotificationSavingsSpaceId = settings.bankNotificationSavingsSpaceId,
+                    bankNotificationSavingsSpaceIds = settings.bankNotificationSavingsSpaceIds
                 ) }
             }
         }
@@ -222,6 +223,12 @@ class ProfileViewModel(
     fun updateBankNotificationSavingsSpaceId(spaceId: String) {
         viewModelScope.launch {
             settingsRepository.updateBankNotificationSavingsSpaceId(spaceId)
+        }
+    }
+
+    fun updateBankNotificationSavingsSpaceId(sourceId: String, spaceId: String) {
+        viewModelScope.launch {
+            settingsRepository.updateBankNotificationSavingsSpaceId(sourceId, spaceId)
         }
     }
 }

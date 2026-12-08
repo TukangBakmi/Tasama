@@ -4,6 +4,12 @@ enum class AppTheme {
     SYSTEM, LIGHT, DARK
 }
 
+enum class BankNotificationSource(val id: String, val displayName: String) {
+    MY_BCA("mybca", "myBCA"),
+    BCA_MOBILE("bca_mobile", "BCA mobile"),
+    BLU("blu", "blu")
+}
+
 data class AppSettings(
     val theme: AppTheme = AppTheme.SYSTEM,
     val currency: String = "IDR",
@@ -24,5 +30,6 @@ data class AppSettings(
 
     // Optional Android bank notification import
     val bankNotificationImportEnabled: Boolean = false,
-    val bankNotificationSavingsSpaceId: String? = null
+    val bankNotificationSavingsSpaceId: String? = null,
+    val bankNotificationSavingsSpaceIds: Map<String, String> = emptyMap()
 )

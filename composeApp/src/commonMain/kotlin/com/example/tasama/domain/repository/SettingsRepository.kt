@@ -11,6 +11,7 @@ interface SettingsRepository {
     suspend fun updateNotifications(enabled: Boolean)
     suspend fun updateBankNotificationImport(enabled: Boolean)
     suspend fun updateBankNotificationSavingsSpaceId(spaceId: String?)
+    suspend fun updateBankNotificationSavingsSpaceId(sourceId: String, spaceId: String?)
 
     suspend fun updateWeatherWidgetEnabled(enabled: Boolean)
     suspend fun updateDashboardEnabled(enabled: Boolean)

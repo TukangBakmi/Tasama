@@ -3,6 +3,12 @@ package com.example.tasama.domain.repository
 import com.example.tasama.domain.model.*
 import kotlinx.coroutines.flow.Flow
 
+enum class AddTransactionResult {
+    ADDED,
+    ALREADY_EXISTS,
+    NOT_AUTHENTICATED
+}
+
 interface SavingsRepository : SessionCleanupRepository {
     fun getSavingsSpaces(): Flow<List<SavingsSpace>>
     suspend fun ensureDefaultPersonalSavings(): SavingsSpace
@@ -11,7 +17,7 @@ interface SavingsRepository : SessionCleanupRepository {
     suspend fun createSavingsSpace(space: SavingsSpace): String
     suspend fun updateSavingsSpace(space: SavingsSpace)
     suspend fun deleteSavingsSpace(id: String)
-    suspend fun addTransaction(spaceId: String, transaction: SavingsTransaction)
+    suspend fun addTransaction(spaceId: String, transaction: SavingsTransaction): AddTransactionResult
     suspend fun updateTransaction(spaceId: String, transaction: SavingsTransaction)
     suspend fun deleteTransaction(spaceId: String, transactionId: String)
     

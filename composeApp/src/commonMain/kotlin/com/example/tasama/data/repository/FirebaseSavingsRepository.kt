@@ -2,6 +2,7 @@ package com.example.tasama.data.repository
 
 import com.example.tasama.domain.model.*
 import com.example.tasama.domain.repository.ActivityRepository
+import com.example.tasama.domain.repository.AddTransactionResult
 import com.example.tasama.domain.repository.AuthRepository
 import com.example.tasama.domain.repository.SavingsRepository
 import com.example.tasama.domain.repository.TransactionRepository
@@ -319,14 +320,18 @@ class FirebaseSavingsRepository(
         spaceDoc.delete()
     }
 
-    override suspend fun addTransaction(spaceId: String, transaction: SavingsTransaction) {
-        val uid = authRepository.getCurrentUserId() ?: return
+    override suspend fun addTransaction(
+        spaceId: String,
+        transaction: SavingsTransaction
+    ): AddTransactionResult {
+        val uid = authRepository.getCurrentUserId()
+            ?: return AddTransactionResult.NOT_AUTHENTICATED
         val userName = authRepository.getUserName(uid) ?: "User"
         val now = Clock.System.now().toEpochMilliseconds()
-        
+
         val transactionId = transaction.id.ifEmpty { "tx_$now" }
         val transRef = spacesCollection.document(spaceId).collection("transactions").document(transactionId)
-        
+
         val finalTransaction = transaction.copy(
             id = transactionId,
             spaceId = spaceId,
@@ -334,7 +339,7 @@ class FirebaseSavingsRepository(
             userName = userName,
             timestamp = transaction.timestamp.takeIf { it > 0L } ?: now
         )
-        
+
         var spaceName = "Space"
         val created = firestore.runTransaction {
             val spaceDoc = spacesCollection.document(spaceId)
@@ -342,7 +347,9 @@ class FirebaseSavingsRepository(
             val txSnapshot = get(transRef)
             if (txSnapshot.exists) return@runTransaction false
             val space = spaceSnapshot.data<SavingsSpace>()
-            if (uid !in space.memberIds || space.isArchived) throw Exception("You cannot add records to this savings space")
+            if (uid !in space.memberIds || space.isArchived) {
+                throw Exception("You cannot add records to this savings space")
+            }
             if (finalTransaction.amount <= 0L) throw Exception("Amount must be greater than zero")
             spaceName = space.name
             val newBalance = if (finalTransaction.type == TransactionType.INCOME) {
@@ -350,21 +357,28 @@ class FirebaseSavingsRepository(
             } else {
                 space.balance - finalTransaction.amount
             }
-            
+
             set(spaceDoc, space.copy(balance = newBalance, updatedAt = now, lastTransactionId = transactionId))
             set(transRef, finalTransaction)
             true
         }
-        if (!created) return
+        if (!created) return AddTransactionResult.ALREADY_EXISTS
+
         val amountStr = "Rp ${transaction.amount.formatAmount()}"
-        logActivity(
-            spaceId = spaceId,
-            userId = uid,
-            userName = userName,
-            type = SavingsActivityType.TRANSACTION_ADDED,
-            details = "Added contribution: ${transaction.note} • $amountStr",
-            extraMetadata = mapOf("amount" to amountStr, "spaceName" to spaceName)
-        )
+        try {
+            logActivity(
+                spaceId = spaceId,
+                userId = uid,
+                userName = userName,
+                type = SavingsActivityType.TRANSACTION_ADDED,
+                details = "Added contribution: ${transaction.note} • $amountStr",
+                extraMetadata = mapOf("amount" to amountStr, "spaceName" to spaceName)
+            )
+        } catch (error: Exception) {
+            // The transaction is already durable; activity logging must not turn it into a failure.
+            println("WARN: Savings transaction saved but activity logging failed: ${error.message}")
+        }
+        return AddTransactionResult.ADDED
     }
 
     override suspend fun updateTransaction(spaceId: String, transaction: SavingsTransaction) {
